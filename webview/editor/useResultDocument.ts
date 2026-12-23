@@ -1,4 +1,3 @@
-import * as monaco from 'monaco-editor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isUnresolvedConflict, type ConflictChunk } from '../../src/protocol'
 import {
@@ -6,6 +5,7 @@ import {
     type DisplayDocuments,
     type LineRange,
 } from './buildDisplayDocuments'
+import * as monaco from './monaco'
 import { shiftRanges, withConflictMarkers } from './resultRanges'
 
 const FLUSH_DELAY_MS = 250

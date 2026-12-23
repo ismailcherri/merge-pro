@@ -1,8 +1,8 @@
 import { act, renderHook } from '@testing-library/react'
-import * as monaco from 'monaco-editor'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConflictChunk } from '../../../src/protocol'
 import { buildDisplayDocuments } from '../../../webview/editor/buildDisplayDocuments'
+import * as monaco from '../../../webview/editor/monaco'
 import { useResultDocument } from '../../../webview/editor/useResultDocument'
 
 const BASE = 'top\nb1\nmid\nb2\nend\n'

@@ -4,7 +4,9 @@ const { defineTheme, setTheme } = vi.hoisted(() => ({
     defineTheme: vi.fn(),
     setTheme: vi.fn(),
 }))
-vi.mock('monaco-editor', () => ({ editor: { defineTheme, setTheme } }))
+vi.mock('../../../webview/editor/monaco', () => ({
+    editor: { defineTheme, setTheme },
+}))
 
 import {
     followEditorTheme,

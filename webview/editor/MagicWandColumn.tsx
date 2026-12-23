@@ -1,9 +1,9 @@
-import * as monaco from 'monaco-editor'
 import { useEffect, useMemo, useRef } from 'react'
 import { isChunkResolved, type ConflictChunk } from '../../src/protocol'
 import { magicMerge } from '../../src/utils/magicMerge'
 import type { ChunkLineMap } from './buildDisplayDocuments'
 import { ChunkBandLayer } from './ChunkBandLayer'
+import * as monaco from './monaco'
 
 interface Props {
     chunks: ConflictChunk[]

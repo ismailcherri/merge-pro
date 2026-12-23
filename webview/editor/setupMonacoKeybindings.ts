@@ -1,4 +1,4 @@
-import * as monaco from 'monaco-editor'
+import * as monaco from './monaco'
 
 // Alt+Up/Down navigate between conflicts; Monaco would also move the line.
 monaco.editor.addKeybindingRules([

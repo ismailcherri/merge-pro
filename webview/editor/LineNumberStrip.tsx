@@ -1,9 +1,9 @@
-import * as monaco from 'monaco-editor'
 import { useEffect, useRef, useState } from 'react'
 import type { ConflictChunk } from '../../src/protocol'
 import type { ChunkLineMap } from './buildDisplayDocuments'
 import { ChunkBandLayer } from './ChunkBandLayer'
 import type { Pane } from './lineMapping'
+import * as monaco from './monaco'
 
 interface Props {
     editor: monaco.editor.IStandaloneCodeEditor | null
