@@ -112,6 +112,24 @@ describe('useResultDocument', () => {
         expect(result.current.typedTextCan('redo')).toBe(true)
     })
 
+    it('leaves undo and redo to the host after a decision that keeps the text', async () => {
+        const { result, rerender, type, onUndo } = setup([c1, c2])
+        type(4, 3, '!')
+        act(() => vi.runAllTimers())
+        const typed = { ...c2, manualLines: ['b2!'] }
+        rerender({ chunks: [c1, typed] })
+        const discarded = { ...c1, theirsDecision: 'discard' } as const
+        rerender({ chunks: [discarded, typed] })
+        expect(result.current.typedTextCan('undo')).toBe(false)
+
+        type(1, 4, '?')
+        await act(async () => editor.trigger('test', 'undo', null))
+        expect(onUndo).not.toHaveBeenCalled()
+        expect(result.current.typedTextCan('redo')).toBe(true)
+        rerender({ chunks: [c1, typed] })
+        expect(result.current.typedTextCan('redo')).toBe(false)
+    })
+
     it('saves open conflicts as markers and typed ones as text', () => {
         const { result, type } = setup([c1, c2])
         type(4, 3, '!')
