@@ -1,6 +1,6 @@
-import * as monaco from 'monaco-editor'
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { EDITOR_THEME } from './editorTheme'
+import * as monaco from './monaco'
 
 export interface EditorPaneHandle {
     getEditor(): monaco.editor.IStandaloneCodeEditor | null

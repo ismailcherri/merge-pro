@@ -1,4 +1,3 @@
-import * as monaco from 'monaco-editor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     isChunkResolved,
@@ -19,9 +18,11 @@ import {
 import { DecisionButtons } from './DecisionButtons'
 import { EditorPane, EditorPaneHandle } from './EditorPane'
 import { GutterConnector } from './GutterConnector'
+import { detectLanguage } from './languages'
 import { mapLine, Pane } from './lineMapping'
 import { LineNumberStrip } from './LineNumberStrip'
 import { MagicWandColumn } from './MagicWandColumn'
+import * as monaco from './monaco'
 import { Toolbar } from './Toolbar'
 import { useResultDocument } from './useResultDocument'
 
@@ -31,7 +32,6 @@ interface Props {
     theirsText: string
     chunks: ConflictChunk[]
     fileName: string
-    language: string
     canUndo: boolean
     canRedo: boolean
     onChunkDecision: (
@@ -194,7 +194,6 @@ export function ThreePaneEditor({
     theirsText,
     chunks,
     fileName,
-    language,
     canUndo,
     canRedo,
     oursName,
@@ -211,6 +210,7 @@ export function ThreePaneEditor({
     onRedo,
     onSave,
 }: Readonly<Props>) {
+    const language = useMemo(() => detectLanguage(fileName), [fileName])
     const leftRef = useRef<EditorPaneHandle>(null)
     const centerRef = useRef<EditorPaneHandle>(null)
     const rightRef = useRef<EditorPaneHandle>(null)

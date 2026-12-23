@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('monaco-editor', () => ({
+vi.mock('../../../webview/editor/monaco', () => ({
     editor: { EditorOption: { lineHeight: 0 } },
 }))
 

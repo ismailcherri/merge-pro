@@ -26,20 +26,6 @@ interface EditorState {
     canRedo: boolean
 }
 
-function detectLanguage(fileName: string): string {
-    const ext = fileName.split('.').pop() ?? ''
-    const map: Record<string, string> = {
-        ts: 'typescript',
-        tsx: 'typescript',
-        js: 'javascript',
-        jsx: 'javascript',
-        json: 'json',
-        md: 'markdown',
-        py: 'python',
-    }
-    return map[ext] ?? 'plaintext'
-}
-
 export class ErrorBoundary extends Component<
     { children: ReactNode },
     { error: boolean }
@@ -161,7 +147,6 @@ export function App() {
             theirsText={editorState.theirsText}
             chunks={editorState.chunks}
             fileName={editorState.fileName}
-            language={detectLanguage(editorState.fileName)}
             canUndo={editorState.canUndo}
             canRedo={editorState.canRedo}
             onChunkDecision={handleChunkDecision}

@@ -82,7 +82,7 @@ describe('editor App', () => {
         expect(postMessage).toHaveBeenCalledWith({ type: 'ready' })
     })
 
-    it('renders the editor and detects the language after an init message', async () => {
+    it('renders the editor after an init message', async () => {
         render(<App />)
         await act(async () => {
             sendInit('foo.tsx')

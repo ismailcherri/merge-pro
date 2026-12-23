@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 // ThreePaneEditor's module evaluates `monaco.Range` at import time when its
 // helpers run. We only need the Range constructor for emptyRangeDecoration —
 // stub monaco-editor to avoid booting the real editor under jsdom.
-vi.mock('monaco-editor', () => {
+vi.mock('../../../webview/editor/monaco', () => {
     class Range {
         constructor(
             public startLineNumber: number,
