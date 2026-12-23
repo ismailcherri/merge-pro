@@ -65,6 +65,8 @@ if (typeof document !== 'undefined') {
         const style = document.createElement('style')
         style.id = styleId
         style.textContent = `
+    :root { --mp-ours: #e07070; --mp-result: #4ec9b0; --mp-theirs: #7090e0; }
+    :root:has(body[data-vscode-theme-kind$="light"]) { --mp-ours: #a32a26; --mp-result: #146c5c; --mp-theirs: #2a4fae; }
     .merge-ours-conflict         { background: var(--vscode-mergePro-conflict-oursBackground, rgba(188,63,60,0.28)); border-left: 2px solid rgba(220,80,70,0.6); }
     .merge-ours-nonconflicting   { background: var(--vscode-mergePro-nonConflicting-oursBackground, rgba(98,178,98,0.15)); }
     .merge-ours-resolved         { background: var(--vscode-mergePro-resolved-background, rgba(78,201,176,0.12)); }
@@ -516,7 +518,7 @@ export function ThreePaneEditor({
                     style={{
                         width: `calc(${PANE_WIDTH} + ${LINENO_WIDTH + BTN_COL_WIDTH}px)`,
                         padding: '3px 8px',
-                        color: '#e07070',
+                        color: 'var(--mp-ours)',
                         background: 'rgba(188,63,60,0.08)',
                     }}
                 >
@@ -527,7 +529,7 @@ export function ThreePaneEditor({
                     style={{
                         width: `calc(${PANE_WIDTH} + ${LINENO_WIDTH * 2 + WAND_WIDTH}px)`,
                         padding: '3px 8px',
-                        color: '#4ec9b0',
+                        color: 'var(--mp-result)',
                         background: 'rgba(78,201,176,0.04)',
                         textAlign: 'center',
                     }}
@@ -539,7 +541,7 @@ export function ThreePaneEditor({
                     style={{
                         width: `calc(${PANE_WIDTH} + ${LINENO_WIDTH + BTN_COL_WIDTH}px)`,
                         padding: '3px 8px',
-                        color: '#7090e0',
+                        color: 'var(--mp-theirs)',
                         background: 'rgba(60,100,188,0.08)',
                         textAlign: 'right',
                     }}
@@ -555,6 +557,7 @@ export function ThreePaneEditor({
                     flex: 1,
                     minHeight: 0,
                     overflow: 'hidden',
+                    background: 'var(--vscode-editor-background)',
                 }}
             >
                 {/* 1. Ours code */}
@@ -737,8 +740,8 @@ function fixedColStyle(width: number, withBorders = false) {
         overflow: 'hidden',
         ...(withBorders
             ? {
-                  borderLeft: '1px solid rgba(255,255,255,0.06)',
-                  borderRight: '1px solid rgba(255,255,255,0.06)',
+                  borderLeft: '1px solid var(--vscode-panel-border)',
+                  borderRight: '1px solid var(--vscode-panel-border)',
               }
             : {}),
     }

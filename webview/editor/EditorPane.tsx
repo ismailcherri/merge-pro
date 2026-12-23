@@ -1,5 +1,6 @@
 import * as monaco from 'monaco-editor'
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
+import { EDITOR_THEME } from './editorTheme'
 
 export interface EditorPaneHandle {
     getEditor(): monaco.editor.IStandaloneCodeEditor | null
@@ -49,7 +50,7 @@ export const EditorPane = forwardRef<EditorPaneHandle, Props>(
                 value,
                 language,
                 readOnly,
-                theme: 'vs-dark',
+                theme: EDITOR_THEME,
                 automaticLayout: true,
                 minimap: { enabled: false },
                 scrollBeyondLastLine: false,

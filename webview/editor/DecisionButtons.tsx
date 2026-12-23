@@ -245,7 +245,7 @@ export function DecisionButtons({
                                         fontSize={11}
                                         fontFamily="'SF Mono', Consolas, monospace"
                                         fontWeight="bold"
-                                        fill="rgba(255,255,255,0.95)"
+                                        fill="var(--vscode-foreground)"
                                         style={{
                                             userSelect: 'none',
                                             pointerEvents: 'none',
@@ -284,7 +284,7 @@ export function DecisionButtons({
                                         fontSize={10}
                                         fontFamily="'SF Mono', Consolas, monospace"
                                         fontWeight="bold"
-                                        fill="rgba(255,255,255,0.95)"
+                                        fill="var(--vscode-foreground)"
                                         style={{
                                             userSelect: 'none',
                                             pointerEvents: 'none',

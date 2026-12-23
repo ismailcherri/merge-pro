@@ -62,13 +62,11 @@ export function isChunkResolved(chunk: ConflictChunk): boolean {
 }
 
 /**
- * Compute the lines that should appear in the result document for a chunk.
- * Returns base lines for fully-undecided chunks. For partial decisions, treats
- * the undecided side as if it were base (no contribution yet).
+ * The lines a chunk contributes to the result: base until a side is accepted,
+ * then every side accepted so far.
  */
 export function resolvedChunkLines(chunk: ConflictChunk): string[] {
     if (chunk.manualLines !== undefined) return chunk.manualLines
-    if (!isChunkResolved(chunk)) return chunk.baseLines
     const single = singleChangedSide(chunk)
     const takeOurs = single !== 'theirs' && chunk.oursDecision === 'accept'
     const takeTheirs = single !== 'ours' && chunk.theirsDecision === 'accept'

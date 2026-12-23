@@ -144,6 +144,18 @@ describe('resolveFile', () => {
     })
 })
 
+describe('partially decided conflicts', () => {
+    it.each([
+        [{ oursDecision: 'accept' }, ['OURS']],
+        [{ theirsDecision: 'accept' }, ['THEIRS']],
+        [{ oursDecision: 'discard' }, ['b']],
+    ] as const)('%j shows the accepted side but stays open', (d, lines) => {
+        const chunk = makeChunk(d)
+        expect(resolvedChunkLines(chunk)).toEqual(lines)
+        expect(isChunkResolved(chunk)).toBe(false)
+    })
+})
+
 describe('one-sided non-conflicting chunks', () => {
     const oursOnly: ConflictChunk = {
         type: 'non-conflicting',
