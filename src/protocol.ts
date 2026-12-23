@@ -68,25 +68,13 @@ export function isChunkResolved(chunk: ConflictChunk): boolean {
 export function resolvedChunkLines(chunk: ConflictChunk): string[] {
     if (chunk.manualLines !== undefined) return chunk.manualLines
     const single = singleChangedSide(chunk)
-    if (single === 'ours') {
-        if (chunk.oursDecision === 'accept') return chunk.oursLines
-        return chunk.baseLines
-    }
-    if (single === 'theirs') {
-        if (chunk.theirsDecision === 'accept') return chunk.theirsLines
-        return chunk.baseLines
-    }
-    const o = chunk.oursDecision
-    const t = chunk.theirsDecision
-    if (sidesAgree(chunk)) {
-        return o === 'accept' || t === 'accept'
-            ? chunk.oursLines
-            : chunk.baseLines
-    }
-    if (o !== 'accept' && t !== 'accept') return chunk.baseLines
+    const takeOurs = single !== 'theirs' && chunk.oursDecision === 'accept'
+    const takeTheirs = single !== 'ours' && chunk.theirsDecision === 'accept'
+    if (!takeOurs && !takeTheirs) return chunk.baseLines
+    if (sidesAgree(chunk)) return chunk.oursLines
     return [
-        ...(o === 'accept' ? chunk.oursLines : []),
-        ...(t === 'accept' ? chunk.theirsLines : []),
+        ...(takeOurs ? chunk.oursLines : []),
+        ...(takeTheirs ? chunk.theirsLines : []),
     ]
 }
 

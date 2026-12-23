@@ -90,6 +90,7 @@ describe('App', () => {
     it('updates file list when stateUpdate message arrives', async () => {
         render(<App />)
         const event = new MessageEvent('message', {
+            origin: window.origin,
             data: {
                 type: 'stateUpdate',
                 state: {
@@ -112,6 +113,7 @@ describe('App', () => {
     it('posts openEditor message when Resolve clicked', async () => {
         render(<App />)
         const event = new MessageEvent('message', {
+            origin: window.origin,
             data: {
                 type: 'stateUpdate',
                 state: {
