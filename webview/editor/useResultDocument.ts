@@ -42,11 +42,16 @@ interface Tracker {
         manualEditsSent: number
     }
     latestVersionId: number
+    decisions: string
     applyingHostChange: boolean
 }
 
 function keyOf(lines: string[]): string {
     return `${lines.length}:${lines.join('\n')}`
+}
+
+function decisionsOf(chunks: ConflictChunk[]): string {
+    return chunks.map((c) => `${c.oursDecision}/${c.theirsDecision}`).join()
 }
 
 function linesIn(
@@ -161,6 +166,7 @@ export function useResultDocument({
                 manualEditsSent: 0,
             },
             latestVersionId: versionId,
+            decisions: decisionsOf(chunks),
             applyingHostChange: false,
         }
 
@@ -221,7 +227,10 @@ export function useResultDocument({
                 stale.push({ i, lines, key })
             }
         })
-        if (stale.length === 0) return
+        const decisions = decisionsOf(chunks)
+        // A decision that leaves the text alone is still an undo step.
+        if (stale.length === 0 && decisions === t.decisions) return
+        t.decisions = decisions
 
         t.applyingHostChange = true
         editor.pushUndoStop()
