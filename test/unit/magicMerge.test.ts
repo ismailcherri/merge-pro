@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { magicMerge } from '../../src/utils/magicMerge'
+import type { ConflictChunk } from '../../src/protocol'
+import { magicMerge, magicMergeableChunks } from '../../src/utils/magicMerge'
 
 describe('magicMerge', () => {
     it('returns ours when both sides made the identical change', () => {
@@ -144,5 +145,29 @@ describe('magicMerge', () => {
         // the two new insertions are at the same anchor with different
         // content → conflict.
         expect(magicMerge(base, ours, theirs)).toBeNull()
+    })
+})
+
+describe('magicMergeableChunks', () => {
+    const combinable: ConflictChunk = {
+        type: 'conflict',
+        baseLines: ['b', 'c'],
+        oursLines: ['X', 'c'],
+        theirsLines: ['b', 'Y'],
+        baseStartLine: 0,
+        baseEndLine: 2,
+    }
+
+    it('lists only open conflicts whose sides can be combined', () => {
+        const sameLine = { ...combinable, theirsLines: ['Z', 'c'] }
+        const oneSided: ConflictChunk = {
+            ...combinable,
+            type: 'non-conflicting',
+            theirsLines: ['b', 'c'],
+        }
+        const resolved = { ...combinable, manualLines: ['done'] }
+        expect(
+            magicMergeableChunks([sameLine, combinable, oneSided, resolved])
+        ).toEqual(new Set([1]))
     })
 })

@@ -20,7 +20,7 @@ function send(data: HostToEditor, origin = window.origin) {
     })
 }
 
-function renderEditor() {
+function renderEditor(chunks = [conflictAt(1), conflictAt(3)]) {
     const handlers = {
         onChunkDecision: vi.fn(),
         onTakeSide: vi.fn(),
@@ -34,19 +34,19 @@ function renderEditor() {
         onRedo: vi.fn(),
         onSave: vi.fn(),
     }
-    render(
+    const { unmount } = render(
         <ThreePaneEditor
             oursText={'top\nours1\nmid\nours3\n'}
             baseText={'top\nbase1\nmid\nbase3\n'}
             theirsText={'top\ntheirs1\nmid\ntheirs3\n'}
-            chunks={[conflictAt(1), conflictAt(3)]}
+            chunks={chunks}
             fileName="notes.txt"
             canUndo={false}
             canRedo={false}
             {...handlers}
         />
     )
-    return handlers
+    return { ...handlers, unmount }
 }
 
 const position = () => screen.getByTitle('Jump to current conflict').textContent
@@ -98,6 +98,45 @@ describe('ThreePaneEditor host messages', () => {
         const [title] = screen.getAllByText(/^Use only this side/)
         fireEvent.click(title.parentElement!)
         expect(onTakeSide).toHaveBeenCalledWith(0, 'ours')
+    })
+
+    it('offers Magic only when a conflict can be combined', () => {
+        const magic = () =>
+            screen.getByRole<HTMLButtonElement>('button', { name: /magic/i })
+        const combinable: ConflictChunk = {
+            type: 'conflict',
+            baseLines: ['base1', 'mid'],
+            oursLines: ['ours1', 'mid'],
+            theirsLines: ['base1', 'theirs'],
+            baseStartLine: 1,
+            baseEndLine: 3,
+        }
+        const { unmount } = renderEditor()
+        expect(magic().disabled).toBe(true)
+        unmount()
+
+        const { onMagicResolve } = renderEditor([combinable])
+        fireEvent.click(magic())
+        expect(onMagicResolve).toHaveBeenCalledTimes(1)
+    })
+
+    it('offers Auto-Resolve only while a one-sided change is open', () => {
+        const oneSided: ConflictChunk = {
+            ...conflictAt(1),
+            type: 'non-conflicting',
+            theirsLines: ['base1'],
+            winner: 'ours',
+        }
+        const auto = () =>
+            screen.getByRole<HTMLButtonElement>('button', {
+                name: /auto-resolve/i,
+            })
+        const { unmount } = renderEditor([oneSided])
+        expect(auto().disabled).toBe(false)
+        unmount()
+
+        renderEditor([{ ...oneSided, oursDecision: 'accept' }])
+        expect(auto().disabled).toBe(true)
     })
 
     it('ignores messages from other origins', () => {

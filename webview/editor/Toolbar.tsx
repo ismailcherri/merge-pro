@@ -6,6 +6,8 @@ interface Props {
     totalConflicts: number
     canUndo: boolean
     canRedo: boolean
+    canMagicResolve: boolean
+    canAutoResolve: boolean
     onPrev: () => void
     onNext: () => void
     onJumpToCurrent: () => void
@@ -33,6 +35,8 @@ export function Toolbar({
     totalConflicts,
     canUndo,
     canRedo,
+    canMagicResolve,
+    canAutoResolve,
     onPrev,
     onNext,
     onJumpToCurrent,
@@ -128,13 +132,27 @@ export function Toolbar({
                 ↷ Redo
             </button>
             <button
-                style={btn}
+                style={disabledBtn(!canMagicResolve)}
                 onClick={onMagicResolve}
-                title="Magic merge — auto-resolve conflicts whose changes are line-disjoint"
+                disabled={!canMagicResolve}
+                title={
+                    canMagicResolve
+                        ? 'Combine conflicts where each side changed different lines'
+                        : 'No open conflict can be combined automatically. Choose a side for each one.'
+                }
             >
                 ✨ Magic
             </button>
-            <button style={btn} onClick={onAutoResolve}>
+            <button
+                style={disabledBtn(!canAutoResolve)}
+                onClick={onAutoResolve}
+                disabled={!canAutoResolve}
+                title={
+                    canAutoResolve
+                        ? 'Accept every change that only one side made'
+                        : 'No one-sided changes left to accept'
+                }
+            >
                 ✦ Auto-Resolve
             </button>
             <button

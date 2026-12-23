@@ -13,7 +13,7 @@ import type {
     IndexEntry,
     SessionState,
 } from '../types'
-import { magicMerge } from '../utils/magicMerge'
+import { magicMergeChunk } from '../utils/magicMerge'
 import { UnsupportedFileError } from '../utils/textFile'
 import type { GitService } from './GitService'
 
@@ -204,20 +204,13 @@ export class MergeSessionManager implements vscode.Disposable {
 
     /**
      * Magic-merge a single chunk if its two sides can be combined safely.
-     * No-op if the chunk is already resolved or magicMerge returns null.
+     * No-op if the chunk is already resolved or its sides cannot be combined.
      */
     magicResolveChunk(uri: vscode.Uri, chunkIndex: number): void {
         const state = this.fileStates.get(uri.toString())
         const chunk = state?.chunks[chunkIndex]
-        if (!state || !chunk || isChunkResolved(chunk)) return
-        // The wand is conflict-only. Non-conflicting chunks belong to
-        // Auto-Resolve and should not also count as "magic".
-        if (chunk.type !== 'conflict') return
-        const merged = magicMerge(
-            chunk.baseLines,
-            chunk.oursLines,
-            chunk.theirsLines
-        )
+        if (!state || !chunk) return
+        const merged = magicMergeChunk(chunk)
         if (merged === null) return
         this.pushUndoSnapshot(uri, state)
         state.chunks = state.chunks.with(chunkIndex, {
@@ -244,14 +237,7 @@ export class MergeSessionManager implements vscode.Disposable {
         const before = this.snapshotDecisions(state.chunks)
         let changed = false
         state.chunks = state.chunks.map((chunk) => {
-            if (isChunkResolved(chunk)) return chunk
-            // Conflict-only: Auto-Resolve owns non-conflicting chunks.
-            if (chunk.type !== 'conflict') return chunk
-            const merged = magicMerge(
-                chunk.baseLines,
-                chunk.oursLines,
-                chunk.theirsLines
-            )
+            const merged = magicMergeChunk(chunk)
             if (merged === null) return chunk
             changed = true
             return { ...chunk, manualLines: merged }

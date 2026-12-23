@@ -1,6 +1,7 @@
 import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { ConflictChunk } from '../../../src/protocol'
+import { magicMergeableChunks } from '../../../src/utils/magicMerge'
 import type { ChunkLineMap } from '../../../webview/editor/buildDisplayDocuments'
 import { MagicWandColumn } from '../../../webview/editor/MagicWandColumn'
 
@@ -61,6 +62,7 @@ describe('MagicWandColumn', () => {
         const { container } = render(
             <MagicWandColumn
                 chunks={chunks}
+                mergeable={magicMergeableChunks(chunks)}
                 chunkMaps={chunkMaps}
                 editor={null}
                 width={22}
@@ -80,6 +82,7 @@ describe('MagicWandColumn', () => {
         const { container } = render(
             <MagicWandColumn
                 chunks={chunks}
+                mergeable={magicMergeableChunks(chunks)}
                 chunkMaps={[trivialMap, trivialMap]}
                 editor={null}
                 width={22}
@@ -98,6 +101,7 @@ describe('MagicWandColumn', () => {
         const { container } = render(
             <MagicWandColumn
                 chunks={[resolved]}
+                mergeable={magicMergeableChunks([resolved])}
                 chunkMaps={[trivialMap]}
                 editor={null}
                 width={22}
@@ -114,6 +118,7 @@ describe('MagicWandColumn', () => {
         const { container } = render(
             <MagicWandColumn
                 chunks={chunks}
+                mergeable={magicMergeableChunks(chunks)}
                 chunkMaps={[trivialMap, trivialMap]}
                 editor={null}
                 width={22}

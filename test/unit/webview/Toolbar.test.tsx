@@ -9,6 +9,8 @@ function makeProps(overrides: Partial<Parameters<typeof Toolbar>[0]> = {}) {
         totalConflicts: 3,
         canUndo: false,
         canRedo: false,
+        canMagicResolve: true,
+        canAutoResolve: true,
         onPrev: vi.fn(),
         onNext: vi.fn(),
         onJumpToCurrent: vi.fn(),
@@ -58,6 +60,18 @@ describe('Toolbar', () => {
             screen.getByRole('button', { name: /conflict 1 \/ 3/i })
         )
         expect(onJumpToCurrent).toHaveBeenCalled()
+    })
+
+    it.each([
+        ['Magic', 'canMagicResolve', /choose a side/i],
+        ['Auto-Resolve', 'canAutoResolve', /no one-sided changes/i],
+    ] as const)('greys out %s and says why', (label, key, reason) => {
+        render(<Toolbar {...makeProps({ [key]: false })} />)
+        const button = screen.getByRole<HTMLButtonElement>('button', {
+            name: new RegExp(label, 'i'),
+        })
+        expect(button.disabled).toBe(true)
+        expect(button.title).toMatch(reason)
     })
 
     it('disables undo/redo when not allowed and enables them when allowed', () => {

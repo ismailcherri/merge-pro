@@ -27,7 +27,7 @@ Open the **Source Control** panel in the activity bar to see all conflicted file
 - **SVG Connectors** — IntelliJ-style polygon shapes connecting corresponding chunks across panes.
 - **Color Language** — green (non-conflicting), brown (true conflict), teal (resolved).
 - **Batch Actions** — Accept All Ours, Accept All Theirs, Auto-Resolve Non-Conflicting.
-- **Magic Resolve** — one-click resolution for conflicts where one side is a strict superset of the other.
+- **Magic Resolve** — one-click resolution for conflicts where each side changed different lines. The button is greyed out when no open conflict qualifies.
 - **Navigation** — `Alt+Up` and `Alt+Down` to jump between conflicts.
 - **Undo/Redo** — full per-file decision history.
 

@@ -496,6 +496,12 @@ describe('MergeSessionManager', () => {
             expect(mgr.canUndo(uri)).toBe(true)
         })
 
+        it('magicResolveChunk ignores a chunk that does not exist', async () => {
+            const { mgr } = await setupConflict()
+            mgr.magicResolveChunk(uri, 99)
+            expect(mgr.canUndo(uri)).toBe(false)
+        })
+
         it('magicResolveChunk is a no-op on an unmergeable chunk', async () => {
             const git = makeGitService([{ fsPath: '/repo/foo.ts' }])
             // Both sides change line 2 differently → real conflict.

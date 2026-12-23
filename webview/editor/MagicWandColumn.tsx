@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react'
-import { isChunkResolved, type ConflictChunk } from '../../src/protocol'
-import { magicMerge } from '../../src/utils/magicMerge'
+import { useEffect, useRef } from 'react'
+import type { ConflictChunk } from '../../src/protocol'
 import type { ChunkLineMap } from './buildDisplayDocuments'
 import { ChunkBandLayer } from './ChunkBandLayer'
 import * as monaco from './monaco'
@@ -8,6 +7,8 @@ import * as monaco from './monaco'
 interface Props {
     chunks: ConflictChunk[]
     chunkMaps: ChunkLineMap[]
+    /** Indexes of the chunks that get a wand. */
+    mergeable: ReadonlySet<number>
     /** Result editor — the column lives in the result strip. */
     editor: monaco.editor.IStandaloneCodeEditor | null
     width: number
@@ -21,6 +22,7 @@ const WAND_TOP_PAD = 2
 export function MagicWandColumn({
     chunks,
     chunkMaps,
+    mergeable,
     editor,
     width,
     height,
@@ -28,21 +30,6 @@ export function MagicWandColumn({
 }: Readonly<Props>) {
     const groupRefs = useRef<(SVGGElement | null)[]>([])
     const rafRef = useRef<number | null>(null)
-
-    // The wand is reserved for true conflicts that magicMerge can still
-    // resolve safely. Non-conflicting chunks are handled by Auto-Resolve and
-    // shouldn't compete for the same visual affordance.
-    const mergeable = useMemo(() => {
-        const out = new Set<number>()
-        chunks.forEach((c, i) => {
-            if (c.type !== 'conflict') return
-            if (isChunkResolved(c)) return
-            if (magicMerge(c.baseLines, c.oursLines, c.theirsLines) !== null) {
-                out.add(i)
-            }
-        })
-        return out
-    }, [chunks])
 
     useEffect(() => {
         if (!editor) return
