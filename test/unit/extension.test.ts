@@ -61,6 +61,7 @@ vi.mock('fs', () => ({ existsSync: () => false, readdirSync: () => [] }))
 
 import * as vscode from 'vscode'
 import { activate, deactivate } from '../../src/extension'
+import { MergeEditorProvider } from '../../src/providers/MergeEditorProvider'
 
 function makeContext(): vscode.ExtensionContext {
     return {
@@ -114,19 +115,15 @@ describe('extension.activate', () => {
         expect(() => handler()).not.toThrow()
     })
 
-    it('mergePro.prevConflict / nextConflict delegate to _navigate', () => {
-        const ctx = makeContext()
-        activate(ctx)
+    it('mergePro.prevConflict / nextConflict drive the editor', () => {
+        const navigate = vi
+            .spyOn(MergeEditorProvider.prototype, 'navigate')
+            .mockImplementation(() => {})
+        activate(makeContext())
         mocks.registeredCommands.get('mergePro.prevConflict')!()
         mocks.registeredCommands.get('mergePro.nextConflict')!()
-        expect(mocks.executeCommand).toHaveBeenCalledWith(
-            'mergePro._navigate',
-            -1
-        )
-        expect(mocks.executeCommand).toHaveBeenCalledWith(
-            'mergePro._navigate',
-            1
-        )
+        expect(navigate.mock.calls).toEqual([[-1], [1]])
+        navigate.mockRestore()
     })
 
     it('mergePro._panelMessage with batchAccept and autoResolve does not throw', () => {

@@ -1,189 +1,247 @@
-import { describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Listener<T> = (v: T) => void
+const mocks = vi.hoisted(() => ({
+    repositories: [] as Array<{ rootUri: { fsPath: string } }>,
+}))
 
-const mocks = vi.hoisted(() => {
-    const repoAdd = vi.fn().mockResolvedValue(undefined)
-    const execFileMock =
-        vi.fn<
-            (cmd: string, args: string[], opts: { cwd?: string }) => unknown
-        >()
-    const repositories: Array<{
-        rootUri: { fsPath: string; toString: () => string }
-        state: {
-            mergeChanges: unknown[]
-            onDidChange: (cb: Listener<void>) => { dispose: () => void }
-        }
-        add: typeof repoAdd
-    }> = []
-
-    function makeRepo(rootFsPath: string) {
-        return {
-            rootUri: { fsPath: rootFsPath, toString: () => rootFsPath },
-            state: {
-                mergeChanges: [],
-                onDidChange: (_cb: Listener<void>) => ({ dispose: () => {} }),
-            },
-            add: repoAdd,
-        }
+vi.mock('vscode', () => {
+    const subscribe = () => ({ dispose: () => {} })
+    const api = {
+        git: { path: 'git' },
+        repositories: mocks.repositories,
+        onDidOpenRepository: subscribe,
+        onDidCloseRepository: subscribe,
     }
-
-    const gitApi = {
-        repositories,
-        onDidOpenRepository: (_cb: Listener<unknown>) => ({
-            dispose: () => {},
-        }),
-    }
-
-    const showWarningMessage = vi.fn()
-
     return {
-        repoAdd,
-        repositories,
-        gitApi,
-        makeRepo,
-        showWarningMessage,
-        execFileMock,
+        EventEmitter: class {
+            event = subscribe
+            fire = () => {}
+            dispose = () => {}
+        },
+        window: { showWarningMessage: vi.fn() },
+        workspace: {
+            asRelativePath: (uri: { fsPath: string }) => uri.fsPath,
+        },
+        Uri: {
+            file: (p: string) => ({
+                fsPath: p,
+                path: p,
+                scheme: 'file',
+                toString: () => `file://${p}`,
+            }),
+        },
+        extensions: {
+            getExtension: () => ({
+                isActive: true,
+                exports: { getAPI: () => api },
+            }),
+            onDidChange: subscribe,
+        },
     }
 })
 
-vi.mock('child_process', () => ({
-    execFile: (
-        cmd: string,
-        args: string[],
-        opts: { cwd?: string },
-        cb: (err: Error | null, out: { stdout: string; stderr: string }) => void
-    ) => {
-        mocks.execFileMock(cmd, args, opts)
-        cb(null, { stdout: '', stderr: '' })
-    },
-}))
-
-vi.mock('vscode', () => ({
-    EventEmitter: class<T> {
-        private cbs: Array<Listener<T>> = []
-        event = (cb: Listener<T>) => {
-            this.cbs.push(cb)
-            return { dispose: () => {} }
-        }
-        fire = (v: T) => {
-            this.cbs.forEach((cb) => cb(v))
-        }
-        dispose = vi.fn()
-    },
-    window: { showWarningMessage: mocks.showWarningMessage },
-    workspace: {
-        asRelativePath: (uri: { fsPath: string }) => uri.fsPath,
-        fs: { readFile: vi.fn() },
-    },
-    Uri: {
-        file: (p: string) => ({ fsPath: p, toString: () => `file://${p}` }),
-    },
-    extensions: {
-        getExtension: vi.fn(() => ({
-            isActive: true,
-            exports: { getAPI: (_v: number) => mocks.gitApi },
-            activate: () => Promise.resolve({ getAPI: () => mocks.gitApi }),
-        })),
-        onDidChange: (_cb: Listener<void>) => ({ dispose: () => {} }),
-    },
-}))
-
-vi.mock('fs', () => ({ existsSync: () => false }))
-
+import * as vscode from 'vscode'
 import { GitService } from '../../src/services/GitService'
 
-describe('GitService.stageFile', () => {
-    it('shells out to `git add` from the matching repository root', async () => {
-        mocks.repositories.length = 0
-        mocks.repositories.push(mocks.makeRepo('/repo'))
-        mocks.execFileMock.mockClear()
+let tmp: string
 
-        const git = new GitService()
-        // GitService.init() activates the git extension synchronously in our
-        // mock; wait a microtask so the .then() resolves.
-        await Promise.resolve()
-
-        const uri = {
-            fsPath: '/repo/src/a.ts',
-            path: '/repo/src/a.ts',
-            scheme: 'file',
-            toString: () => 'file:///repo/src/a.ts',
-        } as never
-        await git.stageFile(uri)
-
-        expect(mocks.execFileMock).toHaveBeenCalledTimes(1)
-        expect(mocks.execFileMock).toHaveBeenCalledWith(
+function git(cwd: string, ...args: string[]): string {
+    try {
+        return execFileSync(
             'git',
-            ['add', '--', '/repo/src/a.ts'],
-            { cwd: '/repo' }
+            ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+            { cwd, encoding: 'utf8', stdio: 'pipe' }
         )
+    } catch (err) {
+        return String((err as { stdout?: string }).stdout)
+    }
+}
+
+function commit(dir: string, name: string, content: string): void {
+    writeFileSync(join(dir, name), content)
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-m', 'c')
+}
+
+/** `main` says MAIN and `feature` says FEATURE; `feature` is checked out. */
+function makeRepo(dir: string, name = 'a.ts'): string {
+    mkdirSync(dir, { recursive: true })
+    git(dir, 'init', '-b', 'main')
+    commit(dir, name, 'base\n')
+    git(dir, 'checkout', '-b', 'feature')
+    commit(dir, name, 'FEATURE\n')
+    git(dir, 'checkout', 'main')
+    commit(dir, name, 'MAIN\n')
+    git(dir, 'checkout', 'feature')
+    return dir
+}
+
+async function makeService(...roots: string[]): Promise<GitService> {
+    mocks.repositories.length = 0
+    for (const fsPath of roots) {
+        mocks.repositories.push({
+            rootUri: { fsPath, toString: () => fsPath },
+            state: {
+                mergeChanges: [{}],
+                onDidChange: () => ({ dispose: () => {} }),
+            },
+        } as never)
+    }
+    const service = new GitService()
+    await Promise.resolve()
+    return service
+}
+
+const status = (dir: string) => git(dir, 'status', '--short').trim()
+
+beforeEach(() => {
+    tmp = realpathSync(mkdtempSync(join(tmpdir(), 'merge-pro-')))
+})
+afterEach(() => {
+    rmSync(tmp, { recursive: true, force: true })
+})
+
+describe('GitService.listConflicts', () => {
+    it('reads all three versions during a merge', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        git(repo, 'merge', 'main')
+        const service = await makeService(repo)
+
+        const [file] = await service.listConflicts()
+        expect(file.uri.fsPath).toBe(join(repo, 'a.ts'))
+        expect(await service.readTexts(file)).toMatchObject({
+            ours: 'FEATURE\n',
+            base: 'base\n',
+            theirs: 'MAIN\n',
+        })
     })
 
-    it('falls back to the first repo when no repo path-matches the URI', async () => {
-        mocks.repositories.length = 0
-        mocks.repositories.push(mocks.makeRepo('/other-repo'))
-        mocks.execFileMock.mockClear()
+    it('keeps the user on the "ours" side during a rebase', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        git(repo, 'rebase', 'main')
+        const service = await makeService(repo)
 
-        const git = new GitService()
-        await Promise.resolve()
+        const [file] = await service.listConflicts()
+        expect((await service.readTexts(file)).ours).toBe('FEATURE\n')
+    })
 
-        const uri = {
-            fsPath: '/unrelated/path/a.ts',
-            path: '/unrelated/path/a.ts',
-            scheme: 'file',
-            toString: () => 'file:///unrelated/path/a.ts',
-        } as never
-        await git.stageFile(uri)
+    it('detects a rebase inside a linked worktree', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        git(repo, 'checkout', 'main')
+        const worktree = join(tmp, 'worktree')
+        git(repo, 'worktree', 'add', worktree, 'feature')
+        git(worktree, 'rebase', 'main')
+        const service = await makeService(worktree)
 
-        expect(mocks.execFileMock).toHaveBeenCalledWith(
-            'git',
-            ['add', '--', '/unrelated/path/a.ts'],
-            { cwd: '/other-repo' }
-        )
+        const [file] = await service.listConflicts()
+        expect((await service.readTexts(file)).ours).toBe('FEATURE\n')
+    })
+
+    it('lists conflicts from every open repository', async () => {
+        const a = makeRepo(join(tmp, 'a'))
+        const b = makeRepo(join(tmp, 'b'), 'odd name [id].ts')
+        git(a, 'merge', 'main')
+        git(b, 'merge', 'main')
+        const service = await makeService(a, b)
+
+        const files = await service.listConflicts()
+        expect(files.map((f) => f.uri.fsPath)).toEqual([
+            join(a, 'a.ts'),
+            join(b, 'odd name [id].ts'),
+        ])
+    })
+
+    it('rejects binary files', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        commit(repo, 'a.ts', 'bin\0ary')
+        git(repo, 'merge', 'main')
+        const service = await makeService(repo)
+
+        const [file] = await service.listConflicts()
+        await expect(service.readTexts(file)).rejects.toThrow('it is binary')
+    })
+})
+
+describe('GitService.stageFile', () => {
+    it('stages only the exact path, even when the name is a glob', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        writeFileSync(join(repo, '*.ts'), 'x')
+        writeFileSync(join(repo, 'other.ts'), 'x')
+        const service = await makeService(repo)
+
+        await service.stageFile(vscode.Uri.file(join(repo, '*.ts')))
+        expect(status(repo).split('\n').sort()).toEqual([
+            '?? other.ts',
+            'A  *.ts',
+        ])
+    })
+
+    it('picks the right repository when one path is a prefix of another', async () => {
+        const app = makeRepo(join(tmp, 'app'))
+        const app2 = makeRepo(join(tmp, 'app-2'))
+        writeFileSync(join(app2, 'new.ts'), 'x')
+        const service = await makeService(app, app2)
+
+        await service.stageFile(vscode.Uri.file(join(app2, 'new.ts')))
+        expect(status(app2)).toBe('A  new.ts')
+    })
+
+    it('picks the innermost repository when they are nested', async () => {
+        const outer = makeRepo(join(tmp, 'outer'))
+        const inner = makeRepo(join(outer, 'inner'))
+        writeFileSync(join(inner, 'new.ts'), 'x')
+        const service = await makeService(outer, inner)
+
+        await service.stageFile(vscode.Uri.file(join(inner, 'new.ts')))
+        expect(status(inner)).toBe('A  new.ts')
     })
 
     it('normalizes a malformed URI whose fsPath leaks the file: scheme', async () => {
-        mocks.repositories.length = 0
-        mocks.repositories.push(mocks.makeRepo('/repo'))
-        mocks.execFileMock.mockClear()
+        const repo = makeRepo(join(tmp, 'repo'))
+        writeFileSync(join(repo, 'new.ts'), 'x')
+        const service = await makeService(repo)
 
-        const git = new GitService()
-        await Promise.resolve()
-
-        // Simulate the bug: a Uri whose fsPath kept the "file:" prefix as a
-        // literal because the original string was parsed without a recognized
-        // scheme. Without normalization, this gets passed to `git add` as a
-        // relative path and git rejects it as "outside repository".
-        const uri = {
-            fsPath: 'file:/repo/src/a.ts',
-            path: 'file:/repo/src/a.ts',
+        const leaked = `file:${join(repo, 'new.ts')}`
+        await service.stageFile({
+            fsPath: leaked,
+            path: leaked,
             scheme: '',
-            toString: () => 'file:/repo/src/a.ts',
-        } as never
-        await git.stageFile(uri)
-
-        expect(mocks.execFileMock).toHaveBeenCalledWith(
-            'git',
-            ['add', '--', '/repo/src/a.ts'],
-            { cwd: '/repo' }
-        )
+        } as never)
+        expect(status(repo)).toBe('A  new.ts')
     })
 
     it('is a no-op when there are no repositories', async () => {
-        mocks.repositories.length = 0
-        mocks.execFileMock.mockClear()
+        const service = await makeService()
+        await expect(
+            service.stageFile(vscode.Uri.file('/repo/a.ts'))
+        ).resolves.toBeUndefined()
+    })
+})
 
-        const git = new GitService()
-        await Promise.resolve()
+describe('GitService.removeFile', () => {
+    it('resolves a modify/delete conflict by deleting the file', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        git(repo, 'checkout', 'main')
+        git(repo, 'rm', 'a.ts')
+        git(repo, 'commit', '-m', 'rm')
+        git(repo, 'checkout', 'feature')
+        git(repo, 'merge', 'main')
+        expect(status(repo)).toBe('UD a.ts')
+        const service = await makeService(repo)
 
-        const uri = {
-            fsPath: '/repo/a.ts',
-            path: '/repo/a.ts',
-            scheme: 'file',
-            toString: () => 'file:///repo/a.ts',
-        } as never
-        await expect(git.stageFile(uri)).resolves.toBeUndefined()
-        expect(mocks.execFileMock).not.toHaveBeenCalled()
+        await service.removeFile(vscode.Uri.file(join(repo, 'a.ts')))
+        expect(status(repo)).toBe('D  a.ts')
+        expect(existsSync(join(repo, 'a.ts'))).toBe(false)
     })
 })

@@ -1,40 +1,37 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import * as vscode from 'vscode'
-import type { MergeChange } from '../types'
+import type { ConflictFile, ConflictTexts, IndexEntry } from '../types'
+import { decodeBlob, UnsupportedFileError } from '../utils/textFile'
 
 const execFileAsync = promisify(execFile)
+
+const MAX_LIST_BYTES = 64 * 1024 * 1024
+const MAX_FILE_BYTES = 20 * 1024 * 1024
 
 // Type stubs for the vscode.git extension API (not exported publicly)
 interface GitExtensionAPI {
     getAPI(version: 1): GitAPI
 }
 interface GitAPI {
+    git?: { path: string }
     repositories: Repository[]
     onDidOpenRepository: vscode.Event<Repository>
+    onDidCloseRepository: vscode.Event<Repository>
 }
 interface Repository {
     rootUri: vscode.Uri
     state: RepositoryState
-    add(resources: vscode.Uri[]): Promise<void>
 }
 interface RepositoryState {
-    mergeChanges: Change[]
+    mergeChanges: unknown[]
     onDidChange: vscode.Event<void>
-}
-interface Change {
-    uri: vscode.Uri
-    originalUri: vscode.Uri
-    renameUri: vscode.Uri | undefined
-    status: number
 }
 
 export class GitService implements vscode.Disposable {
-    private readonly _onDidMergeStateChange = new vscode.EventEmitter<
-        MergeChange[]
-    >()
+    private readonly _onDidMergeStateChange = new vscode.EventEmitter<void>()
     readonly onDidMergeStateChange = this._onDidMergeStateChange.event
 
     private gitAPI: GitAPI | undefined
@@ -43,7 +40,13 @@ export class GitService implements vscode.Disposable {
     private readonly disposables: vscode.Disposable[] = []
 
     constructor() {
-        this.disposables.push(this._onDidMergeStateChange)
+        this.disposables.push(
+            this._onDidMergeStateChange,
+            // Re-try if git extension activates later
+            vscode.extensions.onDidChange(() => {
+                if (!this.gitAPI) this.init()
+            })
+        )
         this.init()
     }
 
@@ -76,13 +79,6 @@ export class GitService implements vscode.Disposable {
                     `MergePro: Failed to activate Git extension. ${err}`
                 )
             })
-
-        // Re-try if git extension activates later
-        this.disposables.push(
-            vscode.extensions.onDidChange(() => {
-                if (!this.gitAPI) this.init()
-            })
-        )
     }
 
     private watchRepositories(): void {
@@ -93,96 +89,153 @@ export class GitService implements vscode.Disposable {
         }
 
         this.disposables.push(
-            this.gitAPI.onDidOpenRepository((repo) => this.watchRepo(repo))
+            this.gitAPI.onDidOpenRepository((repo) => this.watchRepo(repo)),
+            this.gitAPI.onDidCloseRepository((repo) => {
+                const key = repo.rootUri.toString()
+                this.repoDisposables.get(key)?.dispose()
+                this.repoDisposables.delete(key)
+                this._onDidMergeStateChange.fire()
+            })
         )
     }
 
     private watchRepo(repo: Repository): void {
         const key = repo.rootUri.toString()
         this.repoDisposables.get(key)?.dispose()
-        const disposable = repo.state.onDidChange(() => {
-            this._onDidMergeStateChange.fire(this.toMergeChanges(repo))
-        })
-        this.repoDisposables.set(key, disposable)
-        this.disposables.push(disposable)
+        this.repoDisposables.set(
+            key,
+            repo.state.onDidChange(() => this._onDidMergeStateChange.fire())
+        )
         // Fire immediately to populate initial state
-        this._onDidMergeStateChange.fire(this.toMergeChanges(repo))
+        this._onDidMergeStateChange.fire()
     }
 
-    private toMergeChanges(repo: Repository): MergeChange[] {
-        return repo.state.mergeChanges.map((c) => ({
-            uri: c.uri,
-            fileName: vscode.workspace.asRelativePath(c.uri),
-        }))
+    /** Lists the unmerged paths of every open repository. */
+    async listConflicts(): Promise<ConflictFile[]> {
+        const repos = (this.gitAPI?.repositories ?? []).filter(
+            (r) => r.state.mergeChanges.length > 0
+        )
+        const lists = await Promise.all(repos.map((r) => this.listRepo(r)))
+        return lists.flat()
     }
 
-    getMergeChanges(): MergeChange[] {
-        if (!this.gitAPI) return []
-        const repo = this.gitAPI.repositories[0]
-        if (!repo) return []
-        return this.toMergeChanges(repo)
+    private async listRepo(repo: Repository): Promise<ConflictFile[]> {
+        const repoRoot = repo.rootUri.fsPath
+        const out = await this.run(
+            repoRoot,
+            ['ls-files', '--unmerged', '-z'],
+            MAX_LIST_BYTES
+        )
+        const rebasing = isRebasing(repoRoot)
+        const files = new Map<string, ConflictFile>()
+        for (const record of out.toString('utf8').split('\0')) {
+            const parsed = /^(\d+) ([0-9a-f]+) ([123])\t([^]+)$/.exec(record)
+            if (!parsed) continue
+            const [, mode, oid, stage, path] = parsed
+            let file = files.get(path)
+            if (!file) {
+                const uri = vscode.Uri.file(join(repoRoot, path))
+                file = {
+                    uri,
+                    fileName: vscode.workspace.asRelativePath(uri),
+                    repoRoot,
+                }
+                files.set(path, file)
+            }
+            file[sideForStage(stage, rebasing)] = { mode, oid }
+        }
+        return [...files.values()]
+    }
+
+    /** Reads the three versions of a conflicted text file from the index. */
+    async readTexts(file: ConflictFile): Promise<ConflictTexts> {
+        const [ours, base, theirs] = await Promise.all([
+            this.readBlob(file.repoRoot, file.ours),
+            this.readBlob(file.repoRoot, file.base),
+            this.readBlob(file.repoRoot, file.theirs),
+        ])
+        return {
+            ours: ours.text,
+            base: base.text,
+            theirs: theirs.text,
+            hasBom: ours.hasBom,
+            usesCrlf: ours.usesCrlf,
+        }
+    }
+
+    private async readBlob(repoRoot: string, entry: IndexEntry | undefined) {
+        if (!entry) return decodeBlob(Buffer.alloc(0))
+        try {
+            return decodeBlob(
+                await this.run(
+                    repoRoot,
+                    ['cat-file', 'blob', entry.oid],
+                    MAX_FILE_BYTES
+                )
+            )
+        } catch (err) {
+            if (
+                (err as NodeJS.ErrnoException).code ===
+                'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+            ) {
+                throw new UnsupportedFileError('it is larger than 20 MB')
+            }
+            throw err
+        }
     }
 
     /**
-     * True when the repo containing `uri` (or the first repo, if no uri given)
-     * is in the middle of a `git rebase`. During rebase git swaps the meaning
-     * of stage 2/3: HEAD is the upstream commit and MERGE_HEAD-equivalents are
-     * the commits being replayed. Callers use this to swap "ours"/"theirs"
-     * pane assignments to match user intuition (and IntelliJ).
-     */
-    isRebasing(uri?: vscode.Uri): boolean {
-        const repo = this.repoFor(uri) ?? this.gitAPI?.repositories[0]
-        if (!repo) return false
-        const gitDir = join(repo.rootUri.fsPath, '.git')
-        return (
-            existsSync(join(gitDir, 'rebase-merge')) ||
-            existsSync(join(gitDir, 'rebase-apply'))
-        )
-    }
-
-    private repoFor(uri?: vscode.Uri): Repository | undefined {
-        if (!uri || !this.gitAPI) return undefined
-        return this.gitAPI.repositories.find((r) =>
-            uri.fsPath.startsWith(r.rootUri.fsPath)
-        )
-    }
-
-    /**
-     * Stage `uri` via the VS Code Git API. Equivalent to `git add <path>`,
-     * which clears the file's conflicted index entry so it leaves the Source
-     * Control panel's "Merge Changes" section.
+     * Stage `uri` with `git add`, which clears the file's conflicted index
+     * entry so it leaves the Source Control panel's "Merge Changes" section.
      */
     async stageFile(uri: vscode.Uri): Promise<void> {
+        await this.runOnFile(uri, ['add'])
+    }
+
+    /** Resolves a modify/delete conflict by deleting the file. */
+    async removeFile(uri: vscode.Uri): Promise<void> {
+        await this.runOnFile(uri, ['rm', '--quiet'])
+    }
+
+    private async runOnFile(uri: vscode.Uri, command: string[]): Promise<void> {
         const repo = this.repoFor(uri) ?? this.gitAPI?.repositories[0]
         if (!repo) return
-        // The git extension passes `uri.fsPath` to `git add` as a literal CLI
-        // arg. If `uri` arrived from a non-`file:` scheme or a Uri.parse that
-        // failed to extract the scheme, fsPath can be something like
-        // "file:/Users/..." — git then treats it as a relative path and
-        // reports it as "outside repository". Resolve to an absolute path
-        // before staging.
         const fsPath = toAbsoluteFsPath(uri)
         if (!fsPath) {
             throw new Error(
                 `Could not resolve filesystem path from URI (scheme=${uri.scheme || '<none>'}, path=${uri.path}, fsPath=${uri.fsPath})`
             )
         }
-        // Shell out to git directly rather than going through
-        // `repo.add([uri])`. The git extension internally passes `uri.fsPath`
-        // to the CLI, and some Uri shapes round-trip badly through that path.
-        // Going via `git add --` with our own absolute path is bulletproof.
-        const repoRoot = repo.rootUri.fsPath
-        await execFileAsync('git', ['add', '--', fsPath], { cwd: repoRoot })
+        // Without --literal-pathspecs, a name such as `*.ts` or `[id].ts` is a
+        // glob and would also match other files.
+        await this.run(repo.rootUri.fsPath, [
+            '--literal-pathspecs',
+            ...command,
+            '--',
+            fsPath,
+        ])
     }
 
-    async getFileContents(uri: vscode.Uri, stage: 1 | 2 | 3): Promise<string> {
-        // Use git index URI scheme: git:<path>?{"path":"...","ref":":N"}
-        const gitUri = uri.with({
-            scheme: 'git',
-            query: JSON.stringify({ path: uri.fsPath, ref: `:${stage}` }),
-        })
-        const bytes = await vscode.workspace.fs.readFile(gitUri)
-        return Buffer.from(bytes).toString('utf8')
+    private async run(
+        cwd: string,
+        args: string[],
+        maxBuffer = 1024 * 1024
+    ): Promise<Buffer> {
+        // Prefer the absolute path the Git extension resolved: on Windows a
+        // bare `git` is looked up in cwd (the repository) before PATH.
+        const { stdout } = await execFileAsync(
+            this.gitAPI?.git?.path ?? 'git',
+            args,
+            { cwd, encoding: 'buffer', maxBuffer }
+        )
+        return stdout
+    }
+
+    private repoFor(uri: vscode.Uri): Repository | undefined {
+        return this.gitAPI?.repositories
+            .filter((r) => isInside(r.rootUri.fsPath, uri.fsPath))
+            .sort((a, b) => b.rootUri.fsPath.length - a.rootUri.fsPath.length)
+            .at(0)
     }
 
     dispose(): void {
@@ -196,11 +249,50 @@ export class GitService implements vscode.Disposable {
     }
 }
 
+/**
+ * During a rebase git swaps stages 2 and 3: HEAD is the upstream commit and
+ * the user's own commits are being replayed onto it. Swap them back so "ours"
+ * is the user's work, as in IntelliJ.
+ */
+function sideForStage(
+    stage: string,
+    rebasing: boolean
+): 'base' | 'ours' | 'theirs' {
+    if (stage === '1') return 'base'
+    return (stage === '2') === rebasing ? 'theirs' : 'ours'
+}
+
+function isRebasing(repoRoot: string): boolean {
+    const gitDir = resolveGitDir(repoRoot)
+    return (
+        existsSync(join(gitDir, 'rebase-merge')) ||
+        existsSync(join(gitDir, 'rebase-apply'))
+    )
+}
+
+/** In worktrees and submodules `.git` is a file pointing at the real dir. */
+function resolveGitDir(repoRoot: string): string {
+    const dotGit = join(repoRoot, '.git')
+    try {
+        if (statSync(dotGit).isDirectory()) return dotGit
+        const target = /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'))
+        return target ? resolve(repoRoot, target[1].trimEnd()) : dotGit
+    } catch {
+        return dotGit
+    }
+}
+
+function isInside(root: string, path: string): boolean {
+    const rel = relative(root, path)
+    return !isAbsolute(rel) && rel !== '..' && !/^\.\.[\\/]/.test(rel)
+}
+
 function toAbsoluteFsPath(uri: vscode.Uri): string | undefined {
     for (const c of [uri.fsPath, uri.path]) {
         if (!c) continue
+        // Some Uri shapes keep a literal "file:" prefix in fsPath.
         const stripped = c.replace(/^file:(\/\/)?/, '')
-        if (stripped.startsWith('/')) return stripped
+        if (isAbsolute(stripped)) return stripped
     }
     return undefined
 }

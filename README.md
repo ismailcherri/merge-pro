@@ -64,7 +64,9 @@ code --install-extension merge-pro-0.1.0.vsix
 3. Click **Resolve** on a file to open the three-pane editor.
 4. For each conflict, click the chunk action buttons (accept current, accept incoming, accept both) or edit the result pane directly.
 5. Use **Auto-Resolve Non-Conflicting** to bulk-resolve chunks that have no true conflict.
-6. Click **Save** to write the resolved file. MergePro stages the file with `git add` automatically.
+6. Click **Save** to write the resolved file. MergePro stages it with `git add` and closes the editor. If conflicts are still open, it asks first, writes them as conflict markers and does not stage the file.
+
+Files that one side deleted open a **Keep File** / **Delete File** prompt instead. Binary files, files that are not UTF-8, symbolic links and submodules are listed but have to be resolved with Git or another tool.
 
 ## Keybindings
 

@@ -1,4 +1,5 @@
 // Pure TypeScript — no vscode imports. Safe to import from webview bundles.
+import { linesEqual } from './utils/lines'
 
 export type SideDecision = 'accept' | 'discard'
 
@@ -24,10 +25,6 @@ export interface ConflictChunk {
     winner?: 'ours' | 'theirs'
 }
 
-function linesEqual(a: string[], b: string[]): boolean {
-    return a.length === b.length && a.every((v, i) => v === b[i])
-}
-
 /**
  * Returns the single side that actually changed relative to base, or null if
  * both sides changed (or neither did). Used to drive one-sided UX where the
@@ -43,11 +40,22 @@ export function singleChangedSide(
     return null
 }
 
+/** Both sides made the same change, so accepting either one settles it. */
+function sidesAgree(chunk: ConflictChunk): boolean {
+    return linesEqual(chunk.oursLines, chunk.theirsLines)
+}
+
 export function isChunkResolved(chunk: ConflictChunk): boolean {
     if (chunk.manualLines !== undefined) return true
     const single = singleChangedSide(chunk)
     if (single === 'ours') return chunk.oursDecision !== undefined
     if (single === 'theirs') return chunk.theirsDecision !== undefined
+    if (sidesAgree(chunk)) {
+        return (
+            chunk.oursDecision !== undefined ||
+            chunk.theirsDecision !== undefined
+        )
+    }
     return (
         chunk.oursDecision !== undefined && chunk.theirsDecision !== undefined
     )
@@ -71,6 +79,11 @@ export function resolvedChunkLines(chunk: ConflictChunk): string[] {
     }
     const o = chunk.oursDecision
     const t = chunk.theirsDecision
+    if (sidesAgree(chunk)) {
+        return o === 'accept' || t === 'accept'
+            ? chunk.oursLines
+            : chunk.baseLines
+    }
     if (o === 'accept' && t === 'accept') {
         return [...chunk.oursLines, ...chunk.theirsLines]
     }
@@ -80,12 +93,18 @@ export function resolvedChunkLines(chunk: ConflictChunk): string[] {
     return chunk.baseLines
 }
 
+export function isUnresolvedConflict(chunk: ConflictChunk): boolean {
+    return chunk.type === 'conflict' && !isChunkResolved(chunk)
+}
+
 // Webview-safe state (vscode.Uri serialized as strings)
 export interface WebviewFileState {
     uri: string
     fileName: string
     totalChunks: number
     resolvedChunks: number
+    /** Set when the file needs handling outside the three-pane editor. */
+    problem?: string
 }
 
 export interface WebviewSessionState {
@@ -99,6 +118,7 @@ export interface WebviewSessionState {
 export type HostToPanel = { type: 'stateUpdate'; state: WebviewSessionState }
 
 export type PanelToHost =
+    | { type: 'ready' }
     | { type: 'openEditor'; uri: string }
     | { type: 'batchAccept'; uri: string; side: 'ours' | 'theirs' }
     | { type: 'autoResolve'; uri: string }
@@ -121,6 +141,7 @@ export type HostToEditor =
           canUndo: boolean
           canRedo: boolean
       }
+    | { type: 'navigate'; direction: 1 | -1 }
 
 export type EditorToHost =
     | { type: 'ready' }
@@ -130,6 +151,8 @@ export type EditorToHost =
           side: 'ours' | 'theirs'
           decision: SideDecision
       }
+    /** The user typed in the Result pane, inside or outside a chunk. */
+    | { type: 'resultEdited' }
     | { type: 'chunkResolvedManual'; chunkIndex: number; lines: string[] }
     | { type: 'autoResolve' }
     | { type: 'magicResolve' }

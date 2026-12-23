@@ -1,5 +1,6 @@
 import { diffLines } from 'diff'
 import type { ConflictChunk } from '../protocol'
+import { appendLines, linesEqual, splitLines } from '../utils/lines'
 
 interface Hunk {
     baseStart: number // 0-indexed, inclusive
@@ -8,16 +9,43 @@ interface Hunk {
     side: 'ours' | 'theirs'
 }
 
-function arraysEqual(a: string[], b: string[]): boolean {
-    return a.length === b.length && a.every((v, i) => v === b[i])
+/**
+ * Diff time grows with the square of the number of changed lines. Past this
+ * point (a rewritten or generated file) it would block the extension host for
+ * many seconds.
+ */
+const MAX_EDIT_LENGTH = 3000
+
+/** One hunk spanning everything between the common first and last lines. */
+function coarseHunk(
+    baseText: string,
+    changedText: string,
+    side: 'ours' | 'theirs'
+): Hunk {
+    const base = splitLines(baseText)
+    const changed = splitLines(changedText)
+    const shortest = Math.min(base.length, changed.length)
+    let head = 0
+    while (head < shortest && base[head] === changed[head]) head++
+    let tail = 0
+    while (
+        tail < shortest - head &&
+        base.at(-1 - tail) === changed.at(-1 - tail)
+    ) {
+        tail++
+    }
+    return {
+        baseStart: head,
+        baseEnd: base.length - tail,
+        newLines: changed.slice(head, changed.length - tail),
+        side,
+    }
 }
 
-function splitLines(text: string): string[] {
-    // Normalize CRLF, then split
-    const lines = text.replace(/\r\n/g, '\n').split('\n')
-    // Remove trailing empty element from trailing newline
-    if (lines[lines.length - 1] === '') lines.pop()
-    return lines
+/** diffLines treats "x" and "x\n" as different lines, so always terminate. */
+function normalizeForDiff(text: string): string {
+    const lf = text.replaceAll('\r\n', '\n')
+    return lf === '' || lf.endsWith('\n') ? lf : `${lf}\n`
 }
 
 function extractHunks(
@@ -25,9 +53,12 @@ function extractHunks(
     changedText: string,
     side: 'ours' | 'theirs'
 ): Hunk[] {
-    const normalBase = baseText.replace(/\r\n/g, '\n').replace(/\n$/, '')
-    const normalChanged = changedText.replace(/\r\n/g, '\n').replace(/\n$/, '')
-    const changes = diffLines(normalBase, normalChanged)
+    const changes = diffLines(
+        normalizeForDiff(baseText),
+        normalizeForDiff(changedText),
+        { maxEditLength: MAX_EDIT_LENGTH }
+    )
+    if (!changes) return [coarseHunk(baseText, changedText, side)]
     const hunks: Hunk[] = []
     let basePos = 0
 
@@ -81,13 +112,13 @@ function reconstructSide(
     let cursor = baseStart
     for (const h of hunks) {
         if (cursor < h.baseStart) {
-            out.push(...baseLines.slice(cursor, h.baseStart))
+            appendLines(out, baseLines.slice(cursor, h.baseStart))
         }
-        out.push(...h.newLines)
+        appendLines(out, h.newLines)
         cursor = h.baseEnd
     }
     if (cursor < baseEnd) {
-        out.push(...baseLines.slice(cursor, baseEnd))
+        appendLines(out, baseLines.slice(cursor, baseEnd))
     }
     return out
 }
@@ -161,8 +192,8 @@ function classifyCluster(
     baseStart: number,
     baseEnd: number
 ): ConflictChunk {
-    const oursChanged = !arraysEqual(oursLines, chunkBaseLines)
-    const theirsChanged = !arraysEqual(theirsLines, chunkBaseLines)
+    const oursChanged = !linesEqual(oursLines, chunkBaseLines)
+    const theirsChanged = !linesEqual(theirsLines, chunkBaseLines)
     const common = {
         oursLines,
         baseLines: chunkBaseLines,
@@ -170,7 +201,7 @@ function classifyCluster(
         baseStartLine: baseStart,
         baseEndLine: baseEnd,
     }
-    if (oursChanged && theirsChanged && !arraysEqual(oursLines, theirsLines)) {
+    if (oursChanged && theirsChanged && !linesEqual(oursLines, theirsLines)) {
         return { type: 'conflict', ...common }
     }
     const winner: 'ours' | 'theirs' =
@@ -280,23 +311,14 @@ function mergeChunks(
     const oursLines = [...a.oursLines, ...bridge, ...b.oursLines]
     const theirsLines = [...a.theirsLines, ...bridge, ...b.theirsLines]
     const mergedBase = baseLines.slice(baseStart, baseEnd)
-    const isConflict = a.type === 'conflict' || b.type === 'conflict'
-    const merged: ConflictChunk = {
-        type: isConflict ? 'conflict' : 'non-conflicting',
+    // Reclassify: two one-sided changes that touch each other are a conflict
+    // when they come from different sides. Picking one side would silently
+    // drop the other's change.
+    return classifyCluster(
         oursLines,
-        baseLines: mergedBase,
         theirsLines,
-        baseStartLine: baseStart,
-        baseEndLine: baseEnd,
-    }
-    if (!isConflict) {
-        // Both non-conflicting: pick a consistent winner. If they disagree,
-        // fall back to ours (arbitrary but harmless — auto-resolve will set
-        // both decisions explicitly later).
-        merged.winner =
-            a.winner && b.winner && a.winner !== b.winner
-                ? 'ours'
-                : (a.winner ?? b.winner ?? 'ours')
-    }
-    return merged
+        mergedBase,
+        baseStart,
+        baseEnd
+    )
 }

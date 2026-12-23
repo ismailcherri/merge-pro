@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto'
 import * as vscode from 'vscode'
 import type { HostToPanel, PanelToHost, WebviewSessionState } from '../protocol'
 import type { MergeSessionManager } from '../services/MergeSessionManager'
-import type { SessionState } from '../types'
 
 export class MergePanelProvider
     implements vscode.WebviewViewProvider, vscode.Disposable
@@ -10,6 +9,7 @@ export class MergePanelProvider
     static readonly viewId = 'mergePro.panel'
 
     private view?: vscode.WebviewView
+    private activeEditorUri: string | undefined
     private readonly disposables: vscode.Disposable[] = []
 
     constructor(
@@ -17,7 +17,7 @@ export class MergePanelProvider
         private readonly session: MergeSessionManager
     ) {
         this.disposables.push(
-            session.onDidSessionUpdate((state) => this.postState(state))
+            session.onDidSessionUpdate(() => this.postState())
         )
     }
 
@@ -33,15 +33,22 @@ export class MergePanelProvider
 
         this.disposables.push(
             view.webview.onDidReceiveMessage((msg: PanelToHost) => {
-                vscode.commands.executeCommand('mergePro._panelMessage', msg)
+                // Sent on every load, including after the view was hidden.
+                if (msg.type === 'ready') this.postState()
+                else {
+                    vscode.commands.executeCommand(
+                        'mergePro._panelMessage',
+                        msg
+                    )
+                }
+            }),
+            view.onDidDispose(() => {
+                if (this.view === view) this.view = undefined
             })
         )
-
-        // Push current state immediately
-        this.postState(this.session.getSessionState())
     }
 
-    private buildWebviewState(activeEditorUri?: string): WebviewSessionState {
+    private buildWebviewState(): WebviewSessionState {
         const state = this.session.getSessionState()
         return {
             files: state.files.map((f) => ({
@@ -49,12 +56,13 @@ export class MergePanelProvider
                 fileName: f.fileName,
                 totalChunks: f.totalChunks,
                 resolvedChunks: f.resolvedChunks,
+                problem: f.problem?.message,
             })),
-            activeEditorUri,
+            activeEditorUri: this.activeEditorUri,
         }
     }
 
-    private postState(_state: SessionState): void {
+    private postState(): void {
         if (!this.view) return
         const msg: HostToPanel = {
             type: 'stateUpdate',
@@ -64,12 +72,8 @@ export class MergePanelProvider
     }
 
     setActiveEditorUri(uri: string | undefined): void {
-        if (!this.view) return
-        const msg: HostToPanel = {
-            type: 'stateUpdate',
-            state: this.buildWebviewState(uri),
-        }
-        this.view.webview.postMessage(msg)
+        this.activeEditorUri = uri
+        this.postState()
     }
 
     private getHtml(webview: vscode.Webview): string {
@@ -81,7 +85,7 @@ export class MergePanelProvider
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; img-src ${webview.cspSource} https: data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic'; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; img-src ${webview.cspSource} data:;">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
 <body>

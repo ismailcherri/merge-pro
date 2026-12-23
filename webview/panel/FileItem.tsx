@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react'
 import type { WebviewFileState } from '../../src/protocol'
+import { isFileResolved } from './fileStatus'
 
 interface Props {
     file: WebviewFileState
@@ -32,8 +33,7 @@ function resolveButtonColor(isActive: boolean): string {
 }
 
 export function FileItem({ file, onResolve, isActive }: Readonly<Props>) {
-    const isResolved =
-        file.resolvedChunks >= file.totalChunks && file.totalChunks > 0
+    const isResolved = isFileResolved(file)
     const pct =
         file.totalChunks === 0
             ? 0
@@ -60,6 +60,7 @@ export function FileItem({ file, onResolve, isActive }: Readonly<Props>) {
             onMouseEnter={() => setHover(true)}
             onMouseLeave={() => setHover(false)}
             style={rowStyle}
+            title={file.problem ?? file.fileName}
         >
             <span
                 style={{
@@ -89,7 +90,7 @@ export function FileItem({ file, onResolve, isActive }: Readonly<Props>) {
             >
                 {file.fileName}
             </span>
-            {!isResolved && (
+            {!isResolved && !file.problem && (
                 <span
                     title={`${file.totalChunks} conflict${file.totalChunks === 1 ? '' : 's'}`}
                     style={{

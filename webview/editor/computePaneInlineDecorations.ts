@@ -1,3 +1,4 @@
+import { splitLines } from '../../src/utils/lines'
 import type { ChunkLineMap, LineRange } from './buildDisplayDocuments'
 import { computeInlineDiff, type DiffSpan } from './inlineDiff'
 
@@ -32,12 +33,6 @@ export interface ComputeInput {
     baseText: string
     chunkMaps: ChunkLineMap[]
     chunkBaseRanges: ChunkBaseRange[]
-}
-
-function splitLines(text: string): string[] {
-    const lines = text.replaceAll('\r\n', '\n').split('\n')
-    if (lines.length > 0 && lines.at(-1) === '') lines.pop()
-    return lines
 }
 
 function rangeLineCount(r: LineRange): number {

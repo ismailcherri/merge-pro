@@ -21,19 +21,36 @@ vi.mock('vscode', () => ({
 }))
 
 import { MergeSessionManager } from '../../src/services/MergeSessionManager'
+import { UnsupportedFileError } from '../../src/utils/textFile'
+
+type Entry = { mode: string; oid: string } | undefined
 
 function makeGitService(changes: Array<{ fsPath: string }> = []) {
     const emitter = { fire: vi.fn(), event: vi.fn(), dispose: vi.fn() }
+    const getFileContents = vi.fn().mockResolvedValue('')
+    const entry = (oid: string): Entry => ({ mode: '100644', oid })
+    const conflicts = changes.map((c) => ({
+        uri: { fsPath: c.fsPath, toString: () => c.fsPath },
+        fileName: c.fsPath,
+        repoRoot: '/repo',
+        base: entry('b1'),
+        ours: entry('o1'),
+        theirs: entry('t1'),
+    }))
     return {
         onDidMergeStateChange: emitter.event,
-        getMergeChanges: vi.fn(() =>
-            changes.map((c) => ({
-                uri: { fsPath: c.fsPath, toString: () => c.fsPath },
-                fileName: c.fsPath,
-            }))
-        ),
-        getFileContents: vi.fn().mockResolvedValue(''),
-        isRebasing: vi.fn(() => false),
+        conflicts,
+        listConflicts: vi.fn(async () => conflicts.map((c) => ({ ...c }))),
+        /** Queue texts in ours, base, theirs order. */
+        getFileContents,
+        readTexts: vi.fn(async () => {
+            const [ours, base, theirs] = await Promise.all([
+                getFileContents(),
+                getFileContents(),
+                getFileContents(),
+            ])
+            return { ours, base, theirs, hasBom: false, usesCrlf: false }
+        }),
         _emitter: emitter,
     }
 }
@@ -92,6 +109,56 @@ describe('MergeSessionManager', () => {
         expect(mgr.getSessionState().files[0].resolvedChunks).toBe(0)
         mgr.setChunkDecision(uri, 0, 'theirs', 'discard')
         expect(mgr.getSessionState().files[0].resolvedChunks).toBe(1)
+    })
+
+    it('runs once more when a refresh arrives during a refresh', async () => {
+        const git = makeGitService()
+        const mgr = new MergeSessionManager(git as never)
+        await Promise.all([
+            mgr.refreshAll(),
+            mgr.refreshAll(),
+            mgr.refreshAll(),
+        ])
+        expect(git.listConflicts).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+        [{ theirs: undefined }, 'deleted', /Theirs deleted/],
+        [{ ours: undefined }, 'deleted', /Ours deleted/],
+        [{ ours: undefined, theirs: undefined }, 'deleted', /Both sides/],
+        [{ base: undefined, theirs: undefined }, 'deleted', /Only Ours/],
+        [
+            { ours: { mode: '120000', oid: 'x' } },
+            'unsupported',
+            /symbolic link/,
+        ],
+        [{ base: { mode: '160000', oid: 'x' } }, 'unsupported', /submodule/],
+    ])(
+        'lists %j as a problem instead of opening it as text',
+        async (stages, kind, message) => {
+            const git = makeGitService([{ fsPath: '/repo/foo.ts' }])
+            Object.assign(git.conflicts[0], stages)
+            const mgr = new MergeSessionManager(git as never)
+            await mgr.refreshAll()
+
+            const [file] = mgr.getSessionState().files
+            expect(file.problem?.kind).toBe(kind)
+            expect(file.problem?.message).toMatch(message)
+            expect(git.readTexts).not.toHaveBeenCalled()
+        }
+    )
+
+    it('keeps a file that cannot be read in the list, with the reason', async () => {
+        const git = makeGitService([{ fsPath: '/repo/foo.bin' }])
+        git.readTexts.mockRejectedValueOnce(
+            new UnsupportedFileError('it is binary')
+        )
+        const mgr = new MergeSessionManager(git as never)
+        await mgr.refreshAll()
+        expect(mgr.getSessionState().files[0].problem).toEqual({
+            kind: 'unsupported',
+            message: 'it is binary',
+        })
     })
 
     describe('undo / redo', () => {
@@ -213,22 +280,29 @@ describe('MergeSessionManager', () => {
             expect(mgr.getChunks(uri)[0].manualLines).toBeUndefined()
         })
 
-        it('history is cleared when the file is re-parsed from disk', async () => {
+        it('drops decisions and history when the index entries change', async () => {
             const { mgr, git } = await setupConflict()
             mgr.setChunkDecision(uri, 0, 'ours', 'accept')
-            expect(mgr.canUndo(uri)).toBe(true)
-
-            // Simulate a re-parse (e.g. doc change on disk).
             git.getFileContents
-                .mockResolvedValueOnce('a\nX\nc')
+                .mockResolvedValueOnce('a\nX2\nc')
                 .mockResolvedValueOnce('a\nb\nc')
                 .mockResolvedValueOnce('a\nY\nc')
-            await mgr.refreshFile({
-                fsPath: '/repo/foo.ts',
-                toString: () => '/repo/foo.ts',
-            } as never)
+            git.conflicts[0].ours = { mode: '100644', oid: 'o2' }
+            await mgr.refreshAll()
+
             expect(mgr.canUndo(uri)).toBe(false)
-            expect(mgr.canRedo(uri)).toBe(false)
+            expect(mgr.getChunks(uri)[0]).toMatchObject({ oursLines: ['X2'] })
+            expect(mgr.getChunks(uri)[0].oursDecision).toBeUndefined()
+        })
+
+        it('keeps decisions and history, and re-reads nothing, when Git state is unchanged', async () => {
+            const { mgr, git } = await setupConflict()
+            mgr.setChunkDecision(uri, 0, 'ours', 'accept')
+            await mgr.refreshAll()
+
+            expect(git.readTexts).toHaveBeenCalledTimes(1)
+            expect(mgr.canUndo(uri)).toBe(true)
+            expect(mgr.getChunks(uri)[0].oursDecision).toBe('accept')
         })
 
         it('undo history is per-file', async () => {

@@ -12,7 +12,7 @@ describe('buildDisplayDocuments', () => {
             []
         )
         expect(ours).toBe('a\nb\nc')
-        expect(result).toBe('a\nb\nc')
+        expect(result).toBe('a\nb\nc\n')
         expect(theirs).toBe('a\nb\nc')
         expect(chunkMaps).toEqual([])
     })
@@ -55,7 +55,7 @@ describe('buildDisplayDocuments', () => {
             'theirs\n',
             [chunk]
         )
-        expect(result).toBe('merged1\nmerged2')
+        expect(result).toBe('merged1\nmerged2\n')
         expect(chunkMaps[0].result).toEqual({ start: 1, end: 2 })
     })
 

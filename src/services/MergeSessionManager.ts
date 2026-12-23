@@ -5,8 +5,16 @@ import {
     type ConflictChunk,
     type SideDecision,
 } from '../protocol'
-import type { FileConflictState, SessionState } from '../types'
+import type {
+    ConflictFile,
+    ConflictProblem,
+    ConflictTexts,
+    FileConflictState,
+    IndexEntry,
+    SessionState,
+} from '../types'
 import { magicMerge } from '../utils/magicMerge'
+import { UnsupportedFileError } from '../utils/textFile'
 import type { GitService } from './GitService'
 
 /** Snapshot of just the mutable decision metadata for every chunk in a file. */
@@ -15,104 +23,119 @@ type DecisionSnapshot = Array<
 >
 
 const MAX_HISTORY = 50
+const MAX_PARALLEL_LOADS = 6
+const REGULAR_FILE_MODE = /^100/
+const NO_TEXTS: ConflictTexts = {
+    ours: '',
+    base: '',
+    theirs: '',
+    hasBom: false,
+    usesCrlf: false,
+}
 
 export class MergeSessionManager implements vscode.Disposable {
     private readonly _onDidSessionUpdate =
         new vscode.EventEmitter<SessionState>()
     readonly onDidSessionUpdate = this._onDidSessionUpdate.event
 
-    private readonly fileStates = new Map<
-        string,
-        FileConflictState & { chunks: ConflictChunk[] }
-    >()
+    private readonly fileStates = new Map<string, FileConflictState>()
     private readonly undoStacks = new Map<string, DecisionSnapshot[]>()
     private readonly redoStacks = new Map<string, DecisionSnapshot[]>()
     private readonly disposables: vscode.Disposable[] = []
+    private refreshing: Promise<void> | undefined
+    private refreshQueued = false
 
     constructor(private readonly git: GitService) {
         this.disposables.push(
             this._onDidSessionUpdate,
-            git.onDidMergeStateChange(() => this.refreshAll()),
-            vscode.workspace.onDidChangeTextDocument((e) => {
-                const key = e.document.uri.toString()
-                if (this.fileStates.has(key)) {
-                    void this.refreshFile(e.document.uri)
-                }
+            git.onDidMergeStateChange(() => {
+                this.refreshAll().catch((err) => {
+                    console.error('MergePro: refresh failed', err)
+                })
             })
         )
     }
 
-    async refreshAll(): Promise<void> {
-        const changes = this.git.getMergeChanges()
-        const nextKeys = new Set(changes.map((c) => c.uri.toString()))
+    /** Overlapping calls share one run, plus one more to pick up late changes. */
+    refreshAll(): Promise<void> {
+        if (this.refreshing) {
+            this.refreshQueued = true
+            return this.refreshing
+        }
+        this.refreshing = this.runRefresh().finally(() => {
+            this.refreshing = undefined
+        })
+        return this.refreshing
+    }
 
+    private async runRefresh(): Promise<void> {
+        do {
+            this.refreshQueued = false
+            await this.refreshOnce()
+        } while (this.refreshQueued)
+    }
+
+    private async refreshOnce(): Promise<void> {
+        const conflicts = await this.git.listConflicts()
+        const nextKeys = new Set(conflicts.map((c) => c.uri.toString()))
         for (const key of this.fileStates.keys()) {
-            if (!nextKeys.has(key)) {
-                this.fileStates.delete(key)
-                this.undoStacks.delete(key)
-                this.redoStacks.delete(key)
+            if (!nextKeys.has(key)) this.forget(key)
+        }
+
+        const queue = conflicts.filter((c) => {
+            const known = this.fileStates.get(c.uri.toString())
+            return !known || !sameSource(known.source, c)
+        })
+        const worker = async (): Promise<void> => {
+            for (let c = queue.shift(); c; c = queue.shift()) {
+                await this.loadFile(c)
             }
         }
-
-        await Promise.all(changes.map((c) => this.refreshFile(c.uri)))
+        await Promise.all(Array.from({ length: MAX_PARALLEL_LOADS }, worker))
         this._onDidSessionUpdate.fire(this.getSessionState())
     }
 
-    async refreshFile(uri: vscode.Uri): Promise<void> {
-        try {
-            // During rebase, git swaps the meaning of stages 2/3 — HEAD is the
-            // upstream commit, not the user's branch. Swap them back so the
-            // "Ours" pane shows the user's work as IntelliJ does.
-            const rebasing = this.git.isRebasing(uri)
-            const oursStage = rebasing ? 3 : 2
-            const theirsStage = rebasing ? 2 : 3
-            const [oursText, baseText, theirsText] = await Promise.all([
-                this.git.getFileContents(uri, oursStage),
-                this.git.getFileContents(uri, 1),
-                this.git.getFileContents(uri, theirsStage),
-            ])
-            const chunks = parse(oursText, baseText, theirsText)
-            const existing = this.fileStates.get(uri.toString())
-            // Re-parsing can reshape the chunk array; old snapshots may not
-            // line up positionally. Drop history to keep undo predictable.
-            this.undoStacks.delete(uri.toString())
-            this.redoStacks.delete(uri.toString())
-
-            const mergedChunks = chunks.map((chunk, i) => {
-                const prev = existing?.chunks[i]
-                if (prev && this.chunkMatchesPrev(chunk, prev)) {
-                    return {
-                        ...chunk,
-                        oursDecision: prev.oursDecision,
-                        theirsDecision: prev.theirsDecision,
-                        manualLines: prev.manualLines,
-                    }
+    private async loadFile(source: ConflictFile): Promise<void> {
+        const key = source.uri.toString()
+        let texts = NO_TEXTS
+        let problem = findProblem(source)
+        if (!problem) {
+            try {
+                texts = await this.git.readTexts(source)
+            } catch (err) {
+                problem = {
+                    kind: 'unsupported',
+                    message:
+                        err instanceof UnsupportedFileError
+                            ? err.message
+                            : `it could not be read from Git (${String(err)})`,
                 }
-                return chunk
-            })
-
-            this.fileStates.set(uri.toString(), {
-                uri,
-                fileName: vscode.workspace.asRelativePath(uri),
-                totalChunks: mergedChunks.length,
-                resolvedChunks: mergedChunks.filter(isChunkResolved).length,
-                chunks: mergedChunks,
-            })
-        } catch {
-            this.fileStates.delete(uri.toString())
+            }
         }
-        this._onDidSessionUpdate.fire(this.getSessionState())
+        const chunks = problem
+            ? []
+            : parse(texts.ours, texts.base, texts.theirs)
+        this.forget(key)
+        this.fileStates.set(key, {
+            uri: source.uri,
+            fileName: source.fileName,
+            source,
+            texts,
+            problem,
+            totalChunks: chunks.length,
+            resolvedChunks: 0,
+            chunks,
+        })
     }
 
-    private chunkMatchesPrev(
-        current: ConflictChunk,
-        prev: ConflictChunk
-    ): boolean {
-        return (
-            current.baseStartLine === prev.baseStartLine &&
-            current.baseEndLine === prev.baseEndLine &&
-            current.type === prev.type
-        )
+    private forget(key: string): void {
+        this.fileStates.delete(key)
+        this.undoStacks.delete(key)
+        this.redoStacks.delete(key)
+    }
+
+    getFile(uri: vscode.Uri): FileConflictState | undefined {
+        return this.fileStates.get(uri.toString())
     }
 
     setChunkDecision(
@@ -130,7 +153,7 @@ export class MergeSessionManager implements vscode.Disposable {
         else updated.theirsDecision = decision
         // Setting an explicit per-side decision overrides any prior manual edit.
         delete updated.manualLines
-        state.chunks[chunkIndex] = updated
+        state.chunks = state.chunks.with(chunkIndex, updated)
         state.resolvedChunks = state.chunks.filter(isChunkResolved).length
         this._onDidSessionUpdate.fire(this.getSessionState())
     }
@@ -144,7 +167,10 @@ export class MergeSessionManager implements vscode.Disposable {
         const chunk = state?.chunks[chunkIndex]
         if (!state || !chunk) return
         this.pushUndoSnapshot(uri, state)
-        state.chunks[chunkIndex] = { ...chunk, manualLines }
+        state.chunks = state.chunks.with(chunkIndex, {
+            ...chunk,
+            manualLines,
+        })
         state.resolvedChunks = state.chunks.filter(isChunkResolved).length
         this._onDidSessionUpdate.fire(this.getSessionState())
     }
@@ -180,7 +206,10 @@ export class MergeSessionManager implements vscode.Disposable {
         )
         if (merged === null) return
         this.pushUndoSnapshot(uri, state)
-        state.chunks[chunkIndex] = { ...chunk, manualLines: merged }
+        state.chunks = state.chunks.with(chunkIndex, {
+            ...chunk,
+            manualLines: merged,
+        })
         state.resolvedChunks = state.chunks.filter(isChunkResolved).length
         this._onDidSessionUpdate.fire(this.getSessionState())
     }
@@ -244,10 +273,7 @@ export class MergeSessionManager implements vscode.Disposable {
      * undone. Any pending redo history is dropped — the standard editor-style
      * behavior where a new action invalidates the redo branch.
      */
-    private pushUndoSnapshot(
-        uri: vscode.Uri,
-        state: FileConflictState & { chunks: ConflictChunk[] }
-    ): void {
+    private pushUndoSnapshot(uri: vscode.Uri, state: FileConflictState): void {
         const key = uri.toString()
         const snapshot = this.snapshotDecisions(state.chunks)
         const stack = this.undoStacks.get(key) ?? []
@@ -266,7 +292,7 @@ export class MergeSessionManager implements vscode.Disposable {
     }
 
     private applySnapshot(
-        state: FileConflictState & { chunks: ConflictChunk[] },
+        state: FileConflictState,
         snapshot: DecisionSnapshot
     ): void {
         // Snapshot length always matches state.chunks.length because history
@@ -335,6 +361,47 @@ export class MergeSessionManager implements vscode.Disposable {
         this.disposables.forEach((d) => {
             d.dispose()
         })
+    }
+}
+
+function sameEntry(a: IndexEntry | undefined, b: IndexEntry | undefined) {
+    return a?.oid === b?.oid && a?.mode === b?.mode
+}
+
+function sameSource(a: ConflictFile, b: ConflictFile): boolean {
+    return (
+        sameEntry(a.base, b.base) &&
+        sameEntry(a.ours, b.ours) &&
+        sameEntry(a.theirs, b.theirs)
+    )
+}
+
+function findProblem(source: ConflictFile): ConflictProblem | undefined {
+    const present = [source.base, source.ours, source.theirs].filter(
+        (e) => e !== undefined
+    )
+    if (present.some((e) => !REGULAR_FILE_MODE.test(e.mode))) {
+        return {
+            kind: 'unsupported',
+            message: 'it is a symbolic link or submodule',
+        }
+    }
+    if (source.ours && source.theirs) return undefined
+    if (!source.ours && !source.theirs) {
+        return { kind: 'deleted', message: 'Both sides removed or renamed it.' }
+    }
+    if (!source.base) {
+        const side = source.ours ? 'Ours' : 'Theirs'
+        return {
+            kind: 'deleted',
+            message: `Only ${side} has this file, because of a rename.`,
+        }
+    }
+    return {
+        kind: 'deleted',
+        message: source.ours
+            ? 'Ours changed it and Theirs deleted it.'
+            : 'Ours deleted it and Theirs changed it.',
     }
 }
 

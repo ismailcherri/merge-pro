@@ -1,10 +1,5 @@
 import { resolvedChunkLines, type ConflictChunk } from '../../src/protocol'
-
-function splitLines(text: string): string[] {
-    const lines = text.replaceAll('\r\n', '\n').split('\n')
-    if (lines.at(-1) === '') lines.pop()
-    return lines
-}
+import { appendLines, splitLines } from '../../src/utils/lines'
 
 export interface LineRange {
     /** 1-indexed Monaco line where the chunk starts in the document. */
@@ -25,9 +20,25 @@ export interface DisplayDocuments {
     theirs: string
     /** Parallel to the input `chunks` array (NOT to a sorted copy). */
     chunkMaps: ChunkLineMap[]
+    /** Whether the merged file should end with a newline. */
+    finalNewline: boolean
 }
 
-function resolveChunkLines(chunk: ConflictChunk): string[] {
+/** Three-way merge of "does the file end with a newline?". */
+function mergeFinalNewline(
+    oursText: string,
+    baseText: string,
+    theirsText: string
+): boolean {
+    const ours = oursText.endsWith('\n')
+    const theirs = theirsText.endsWith('\n')
+    if (oursText === '') return theirs
+    if (theirsText === '' || baseText === '') return ours
+    return ours === baseText.endsWith('\n') ? theirs : ours
+}
+
+/** The lines a chunk contributes to the Result pane. */
+export function displayChunkLines(chunk: ConflictChunk): string[] {
     if (chunk.manualLines !== undefined) return chunk.manualLines
     if (
         chunk.oursDecision !== undefined ||
@@ -104,14 +115,14 @@ export function buildDisplayDocuments(
                 theirsCursor + unchangedLen
             )
             // Fall back to base slice if ours/theirs ran short for any reason.
-            oursParts.push(
-                ...(oursSlice.length === unchangedLen ? oursSlice : baseSlice)
+            appendLines(
+                oursParts,
+                oursSlice.length === unchangedLen ? oursSlice : baseSlice
             )
-            resultParts.push(...baseSlice)
-            theirsParts.push(
-                ...(theirsSlice.length === unchangedLen
-                    ? theirsSlice
-                    : baseSlice)
+            appendLines(resultParts, baseSlice)
+            appendLines(
+                theirsParts,
+                theirsSlice.length === unchangedLen ? theirsSlice : baseSlice
             )
             oursLine += unchangedLen
             resultLine += unchangedLen
@@ -121,15 +132,15 @@ export function buildDisplayDocuments(
             baseCursor += unchangedLen
         }
 
-        const resolved = resolveChunkLines(chunk)
+        const resolved = displayChunkLines(chunk)
 
         const oursStart = oursLine + 1
         const resultStart = resultLine + 1
         const theirsStart = theirsLine + 1
 
-        oursParts.push(...chunk.oursLines)
-        resultParts.push(...resolved)
-        theirsParts.push(...chunk.theirsLines)
+        appendLines(oursParts, chunk.oursLines)
+        appendLines(resultParts, resolved)
+        appendLines(theirsParts, chunk.theirsLines)
 
         oursLine += chunk.oursLines.length
         resultLine += resolved.length
@@ -152,14 +163,18 @@ export function buildDisplayDocuments(
     const tailBase = baseLines.slice(baseCursor)
     const tailOurs = oursAllLines.slice(oursCursor)
     const tailTheirs = theirsAllLines.slice(theirsCursor)
-    oursParts.push(...(tailOurs.length ? tailOurs : tailBase))
-    resultParts.push(...tailBase)
-    theirsParts.push(...(tailTheirs.length ? tailTheirs : tailBase))
+    appendLines(oursParts, tailOurs.length ? tailOurs : tailBase)
+    appendLines(resultParts, tailBase)
+    appendLines(theirsParts, tailTheirs.length ? tailTheirs : tailBase)
 
+    const finalNewline = mergeFinalNewline(oursText, baseText, theirsText)
     return {
         ours: oursParts.join('\n'),
-        result: resultParts.join('\n'),
+        result:
+            resultParts.join('\n') +
+            (finalNewline && resultParts.length > 0 ? '\n' : ''),
         theirs: theirsParts.join('\n'),
         chunkMaps,
+        finalNewline,
     }
 }

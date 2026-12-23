@@ -1,3 +1,9 @@
+import { diffArrays } from 'diff'
+import { appendLines, linesEqual } from './lines'
+
+/** Past this many edits the sides have little in common; give up quickly. */
+const MAX_EDIT_LENGTH = 2000
+
 /**
  * "Magic" three-way merge for a single conflict region. Returns the merged
  * line array on success, or `null` if the two sides made changes that cannot
@@ -20,78 +26,35 @@ interface Hunk {
     newLines: string[]
 }
 
-function linesEqual(a: string[], b: string[]): boolean {
-    return a.length === b.length && a.every((v, i) => v === b[i])
-}
-
 /**
- * Compute LCS-based edit hunks describing how `b` differs from `a`. Each hunk
- * means "replace a[baseStart..baseEnd) with newLines". Adjacent edits are
- * coalesced into one hunk; matching runs between edits are not emitted.
+ * Hunks describing how `b` differs from `a`, or `null` if they differ too much
+ * to compare in reasonable time. Each hunk means "replace
+ * a[baseStart..baseEnd) with newLines".
  */
-function buildLcsTable(a: string[], b: string[]): number[][] {
-    const m = a.length
-    const n = b.length
-    const c: number[][] = Array.from({ length: m + 1 }, () =>
-        new Array<number>(n + 1).fill(0)
-    )
-    for (let i = 1; i <= m; i++) {
-        for (let j = 1; j <= n; j++) {
-            if (a[i - 1] === b[j - 1]) c[i][j] = c[i - 1][j - 1] + 1
-            else c[i][j] = Math.max(c[i - 1][j], c[i][j - 1])
-        }
-    }
-    return c
-}
-
-function backtrackMatches(
-    a: string[],
-    b: string[],
-    c: number[][]
-): Array<[number, number]> {
-    const matches: Array<[number, number]> = []
-    let i = a.length
-    let j = b.length
-    while (i > 0 && j > 0) {
-        if (a[i - 1] === b[j - 1]) {
-            matches.push([i - 1, j - 1])
-            i--
-            j--
-        } else if (c[i - 1][j] >= c[i][j - 1]) {
-            i--
-        } else {
-            j--
-        }
-    }
-    matches.reverse()
-    return matches
-}
-
-function diffHunks(a: string[], b: string[]): Hunk[] {
-    const c = buildLcsTable(a, b)
-    const matches = backtrackMatches(a, b, c)
+function diffHunks(a: string[], b: string[]): Hunk[] | null {
+    const changes = diffArrays(a, b, { maxEditLength: MAX_EDIT_LENGTH })
+    if (!changes) return null
     const hunks: Hunk[] = []
-    let ai = 0
-    let bi = 0
-    for (const [ma, mb] of matches) {
-        if (ma > ai || mb > bi) {
-            hunks.push({
-                baseStart: ai,
-                baseEnd: ma,
-                newLines: b.slice(bi, mb),
-            })
+    let pos = 0
+    let current: Hunk | null = null
+    for (const change of changes) {
+        if (!change.added && !change.removed) {
+            pos += change.value.length
+            current = null
+            continue
         }
-        ai = ma + 1
-        bi = mb + 1
-    }
-    if (ai < a.length || bi < b.length) {
-        hunks.push({ baseStart: ai, baseEnd: a.length, newLines: b.slice(bi) })
+        if (!current) {
+            current = { baseStart: pos, baseEnd: pos, newLines: [] }
+            hunks.push(current)
+        }
+        if (change.removed) {
+            pos += change.value.length
+            current.baseEnd = pos
+        } else {
+            appendLines(current.newLines, change.value)
+        }
     }
     return hunks
-}
-
-interface TaggedHunk extends Hunk {
-    src: 'ours' | 'theirs'
 }
 
 /**
@@ -100,7 +63,7 @@ interface TaggedHunk extends Hunk {
  * conflict; two pure insertions at the same base position also conflict
  * because their relative ordering is ambiguous.
  */
-function hunksConflict(a: TaggedHunk, b: TaggedHunk): boolean {
+function hunksConflict(a: Hunk, b: Hunk): boolean {
     // Range overlap (excludes the touching-edge case `a.baseEnd === b.baseStart`).
     if (a.baseEnd > b.baseStart && b.baseEnd > a.baseStart) return true
     // Pure insertions at the same anchor: ambiguous ordering.
@@ -114,8 +77,8 @@ function hunksConflict(a: TaggedHunk, b: TaggedHunk): boolean {
     return false
 }
 
-function mergeTaggedHunks(all: TaggedHunk[]): TaggedHunk[] | null {
-    const merged: TaggedHunk[] = []
+function mergeHunks(all: Hunk[]): Hunk[] | null {
+    const merged: Hunk[] = []
     for (const h of all) {
         const last = merged[merged.length - 1]
         if (last) {
@@ -134,12 +97,12 @@ function mergeTaggedHunks(all: TaggedHunk[]): TaggedHunk[] | null {
     return merged
 }
 
-function applyHunksToBase(base: string[], merged: TaggedHunk[]): string[] {
+function applyHunksToBase(base: string[], merged: Hunk[]): string[] {
     const result: string[] = []
     let cursor = 0
     for (const h of merged) {
         for (let k = cursor; k < h.baseStart; k++) result.push(base[k])
-        result.push(...h.newLines)
+        appendLines(result, h.newLines)
         cursor = h.baseEnd
     }
     for (let k = cursor; k < base.length; k++) result.push(base[k])
@@ -155,14 +118,9 @@ export function magicMerge(
     if (linesEqual(ours, base)) return theirs.slice()
     if (linesEqual(theirs, base)) return ours.slice()
 
-    const oursHunks: TaggedHunk[] = diffHunks(base, ours).map((h) => ({
-        ...h,
-        src: 'ours',
-    }))
-    const theirsHunks: TaggedHunk[] = diffHunks(base, theirs).map((h) => ({
-        ...h,
-        src: 'theirs',
-    }))
+    const oursHunks = diffHunks(base, ours)
+    const theirsHunks = diffHunks(base, theirs)
+    if (!oursHunks || !theirsHunks) return null
 
     // Stable sort by base position; among hunks at the same start, prefer the
     // one that ends earlier so overlap-detection compares neighbors directly.
@@ -171,7 +129,7 @@ export function magicMerge(
         return x.baseEnd - y.baseEnd
     })
 
-    const merged = mergeTaggedHunks(all)
+    const merged = mergeHunks(all)
     if (merged === null) return null
     return applyHunksToBase(base, merged)
 }
