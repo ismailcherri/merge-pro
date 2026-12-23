@@ -62,7 +62,7 @@ code --install-extension merge-pro-0.1.0.vsix
 1. Perform a `git merge` that creates conflicts.
 2. Open the **Source Control** panel — MergePro lists all conflicted files with a progress indicator.
 3. Click **Resolve** on a file to open the three-pane editor.
-4. For each conflict, click the chunk action buttons (accept current, accept incoming, accept both) or edit the result pane directly.
+4. For each conflict, click `✓` to use only that side, `»` / `«` to add a side's lines (accept both to keep both), `x` to discard a side, or edit the result pane directly.
 5. Use **Auto-Resolve Non-Conflicting** to bulk-resolve chunks that have no true conflict.
 6. Click **Save** to write the resolved file. MergePro stages it with `git add` and closes the editor. If conflicts are still open, it asks first, writes them as conflict markers and does not stage the file.
 
@@ -74,6 +74,8 @@ Files that one side deleted open a **Keep File** / **Delete File** prompt instea
 | ----------------- | ---------------------------------------------- |
 | Previous conflict | `Alt+Up`                                       |
 | Next conflict     | `Alt+Down`                                     |
+| Save and stage    | `Ctrl+S` / `Cmd+S`                             |
+| Next file         | Command Palette: `MergePro: Next Conflicted File` |
 | Open merge editor | Command Palette: `MergePro: Open Merge Editor` |
 
 ## Configuration

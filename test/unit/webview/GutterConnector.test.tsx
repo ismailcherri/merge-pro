@@ -47,7 +47,32 @@ describe('GutterConnector', () => {
     })
 })
 
+function button(container: HTMLElement, title: RegExp): Element {
+    const match = Array.from(container.querySelectorAll('title')).find((t) =>
+        title.test(t.textContent ?? '')
+    )
+    return match!.parentElement!
+}
+
 describe('DecisionButtons', () => {
+    it('fires onTakeSide from the whole-side button', () => {
+        const onTakeSide = vi.fn()
+        const { container } = render(
+            <DecisionButtons
+                chunks={[makeChunk('conflict')]}
+                chunkMaps={[trivialMap]}
+                editor={null}
+                side="theirs"
+                pane="theirs"
+                width={62}
+                height={300}
+                onTakeSide={onTakeSide}
+            />
+        )
+        fireEvent.click(button(container, /^Use only/))
+        expect(onTakeSide).toHaveBeenCalledWith(0, 'theirs')
+    })
+
     it('renders accept+discard buttons for every unresolved chunk', () => {
         const chunks = [makeChunk('conflict'), makeChunk('non-conflicting')]
         const chunkMaps = [trivialMap, trivialMap]
@@ -62,9 +87,13 @@ describe('DecisionButtons', () => {
                 height={300}
             />
         )
-        // Each chunk renders: 1 band rect + 2 button rects → 6 rects total.
-        const rects = container.querySelectorAll('rect')
-        expect(rects.length).toBe(6)
+        const titles = Array.from(container.querySelectorAll('title'))
+        const count = (text: RegExp) =>
+            titles.filter((t) => text.test(t.textContent ?? '')).length
+        expect(count(/^Accept/)).toBe(2)
+        expect(count(/^Discard/)).toBe(2)
+        // Taking a whole side is offered for true conflicts only.
+        expect(count(/^Use only/)).toBe(1)
     })
 
     it('fires onDecision with accept when the accept button is clicked', () => {
@@ -82,10 +111,7 @@ describe('DecisionButtons', () => {
                 onDecision={onDecision}
             />
         )
-        // For ours: layout is [×][»] → discardIdx=0, acceptIdx=1, but DOM
-        // order in the JSX is accept first, then discard.
-        const buttonGroups = container.querySelectorAll('g > g > g')
-        fireEvent.click(buttonGroups[0])
+        fireEvent.click(button(container, /^Accept/))
         expect(onDecision).toHaveBeenCalledWith(0, 'ours', 'accept')
     })
 
@@ -104,8 +130,7 @@ describe('DecisionButtons', () => {
                 onDecision={onDecision}
             />
         )
-        const buttonGroups = container.querySelectorAll('g > g > g')
-        fireEvent.click(buttonGroups[1])
+        fireEvent.click(button(container, /^Discard/))
         expect(onDecision).toHaveBeenCalledWith(0, 'theirs', 'discard')
     })
 

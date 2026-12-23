@@ -25,6 +25,7 @@ interface Props {
         side: 'ours' | 'theirs',
         decision: SideDecision
     ) => void
+    onTakeSide?: (chunkIndex: number, side: 'ours' | 'theirs') => void
 }
 
 const BTN_W = 18
@@ -68,10 +69,11 @@ export function showButtons(
     grp: SVGGElement,
     top: number,
     bot: number,
-    width: number
+    width: number,
+    buttonCount = 2
 ): void {
     grp.style.display = ''
-    const groupW = BTN_W * 2 + BTN_GAP
+    const groupW = BTN_W * buttonCount + BTN_GAP * (buttonCount - 1)
     const btnX = (width - groupW) / 2
     // Pin to the top of the chunk so multi-line chunks anchor the controls
     // where the change starts. Clamp so the buttons don't fall off the bottom
@@ -84,6 +86,50 @@ export function hideButtons(grp: SVGGElement): void {
     grp.style.display = 'none'
 }
 
+/** Taking a whole side only makes sense when both sides changed. */
+function buttonCount(chunk: ConflictChunk): number {
+    return chunk.type === 'conflict' ? 3 : 2
+}
+
+interface GlyphButtonProps {
+    slot: number
+    glyph: string
+    title: string
+    dimmed?: boolean
+    onClick: () => void
+}
+
+function GlyphButton({
+    slot,
+    glyph,
+    title,
+    dimmed,
+    onClick,
+}: Readonly<GlyphButtonProps>) {
+    return (
+        <g
+            transform={`translate(${slot * (BTN_W + BTN_GAP)}, 0)`}
+            style={{ cursor: 'pointer', opacity: dimmed ? 0.35 : 1 }}
+            onClick={onClick}
+        >
+            <title>{title}</title>
+            <rect width={BTN_W} height={BTN_H} rx={3} fill="transparent" />
+            <text
+                x={BTN_W / 2}
+                y={BTN_H * 0.72}
+                textAnchor="middle"
+                fontSize={11}
+                fontFamily="'SF Mono', Consolas, monospace"
+                fontWeight="bold"
+                fill="var(--vscode-foreground)"
+                style={{ userSelect: 'none', pointerEvents: 'none' }}
+            >
+                {glyph}
+            </text>
+        </g>
+    )
+}
+
 export function DecisionButtons({
     chunks,
     chunkMaps,
@@ -93,6 +139,7 @@ export function DecisionButtons({
     width,
     height,
     onDecision,
+    onTakeSide,
 }: Readonly<Props>) {
     const groupRefs = useRef<(SVGGElement | null)[]>([])
     const bandRefs = useRef<(SVGRectElement | null)[]>([])
@@ -145,8 +192,15 @@ export function DecisionButtons({
                     else hideBand(band)
                 }
                 if (grp) {
-                    if (onScreen) showButtons(grp, top, bot, width)
-                    else hideButtons(grp)
+                    if (onScreen) {
+                        showButtons(
+                            grp,
+                            top,
+                            bot,
+                            width,
+                            buttonCount(chunks[i])
+                        )
+                    } else hideButtons(grp)
                 }
             }
         }
@@ -188,12 +242,11 @@ export function DecisionButtons({
                 const single = singleChangedSide(chunk)
                 const sideHasChange = single === null || single === side
                 const showButtons = !v.isResolved && sideHasChange
-                // Accept on the inner edge (closer to result), discard on the outer edge.
-                // Ours column:  [×][»]   Theirs column: [«][×]
-                const acceptIdx = side === 'ours' ? 1 : 0
-                const discardIdx = side === 'ours' ? 0 : 1
-                const acceptOpacity = sideDecision === 'discard' ? 0.35 : 1
-                const discardOpacity = sideDecision === 'accept' ? 0.35 : 1
+                // Discard on the outer edge, whole-side on the inner edge.
+                // Ours column:  [x][»][✓]   Theirs column: [✓][«][x]
+                const count = buttonCount(chunk)
+                const slot = (fromOutside: number) =>
+                    side === 'ours' ? fromOutside : count - 1 - fromOutside
 
                 return (
                     <g key={`btn-${v.chunkIndex}`}>
@@ -215,51 +268,11 @@ export function DecisionButtons({
                                 }}
                                 style={{ display: 'none' }}
                             >
-                                <g
-                                    transform={`translate(${acceptIdx * (BTN_W + BTN_GAP)}, 0)`}
-                                    style={{
-                                        cursor: 'pointer',
-                                        opacity: acceptOpacity,
-                                    }}
-                                    onClick={() =>
-                                        onDecision?.(
-                                            v.chunkIndex,
-                                            side,
-                                            'accept'
-                                        )
-                                    }
-                                >
-                                    <title>
-                                        Accept this side&apos;s change
-                                    </title>
-                                    <rect
-                                        width={BTN_W}
-                                        height={BTN_H}
-                                        rx={3}
-                                        fill="transparent"
-                                    />
-                                    <text
-                                        x={BTN_W / 2}
-                                        y={BTN_H * 0.72}
-                                        textAnchor="middle"
-                                        fontSize={11}
-                                        fontFamily="'SF Mono', Consolas, monospace"
-                                        fontWeight="bold"
-                                        fill="var(--vscode-foreground)"
-                                        style={{
-                                            userSelect: 'none',
-                                            pointerEvents: 'none',
-                                        }}
-                                    >
-                                        {acceptArrow}
-                                    </text>
-                                </g>
-                                <g
-                                    transform={`translate(${discardIdx * (BTN_W + BTN_GAP)}, 0)`}
-                                    style={{
-                                        cursor: 'pointer',
-                                        opacity: discardOpacity,
-                                    }}
+                                <GlyphButton
+                                    slot={slot(0)}
+                                    glyph="x"
+                                    title="Discard this side's change"
+                                    dimmed={sideDecision === 'accept'}
                                     onClick={() =>
                                         onDecision?.(
                                             v.chunkIndex,
@@ -267,32 +280,30 @@ export function DecisionButtons({
                                             'discard'
                                         )
                                     }
-                                >
-                                    <title>
-                                        Discard this side&apos;s change
-                                    </title>
-                                    <rect
-                                        width={BTN_W}
-                                        height={BTN_H}
-                                        rx={3}
-                                        fill="transparent"
+                                />
+                                <GlyphButton
+                                    slot={slot(1)}
+                                    glyph={acceptArrow}
+                                    title="Accept this side's change"
+                                    dimmed={sideDecision === 'discard'}
+                                    onClick={() =>
+                                        onDecision?.(
+                                            v.chunkIndex,
+                                            side,
+                                            'accept'
+                                        )
+                                    }
+                                />
+                                {count === 3 && (
+                                    <GlyphButton
+                                        slot={slot(2)}
+                                        glyph="✓"
+                                        title="Use only this side and discard the other"
+                                        onClick={() =>
+                                            onTakeSide?.(v.chunkIndex, side)
+                                        }
                                     />
-                                    <text
-                                        x={BTN_W / 2}
-                                        y={BTN_H * 0.72}
-                                        textAnchor="middle"
-                                        fontSize={10}
-                                        fontFamily="'SF Mono', Consolas, monospace"
-                                        fontWeight="bold"
-                                        fill="var(--vscode-foreground)"
-                                        style={{
-                                            userSelect: 'none',
-                                            pointerEvents: 'none',
-                                        }}
-                                    >
-                                        x
-                                    </text>
-                                </g>
+                                )}
                             </g>
                         )}
                     </g>

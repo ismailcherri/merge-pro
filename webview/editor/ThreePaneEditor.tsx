@@ -39,6 +39,10 @@ interface Props {
         side: 'ours' | 'theirs',
         decision: SideDecision
     ) => void
+    oursName?: string
+    theirsName?: string
+    onTakeSide: (chunkIndex: number, side: 'ours' | 'theirs') => void
+    onNextFile: () => void
     onManualEdit: (chunkIndex: number, lines: string[]) => void
     onResultEdited: () => void
     onAutoResolve: () => void
@@ -52,7 +56,7 @@ interface Props {
 // Layout columns (left → right):
 //   ours code | OLN | BTN_L | CONN_L | RLN_L | WAND | result code | RLN_R | CONN_R | BTN_R | TLN | theirs code
 const LINENO_WIDTH = 36
-const BTN_COL_WIDTH = 42
+const BTN_COL_WIDTH = 62
 const CONN_WIDTH = 32
 const WAND_WIDTH = 22
 const FIXED_WIDTH =
@@ -193,7 +197,11 @@ export function ThreePaneEditor({
     language,
     canUndo,
     canRedo,
+    oursName,
+    theirsName,
     onChunkDecision,
+    onTakeSide,
+    onNextFile,
     onManualEdit,
     onResultEdited,
     onAutoResolve,
@@ -250,6 +258,8 @@ export function ThreePaneEditor({
         editor: centerEditor,
         chunks,
         documents,
+        oursName,
+        theirsName,
         onManualEdit,
         onEdited: onResultEdited,
         onUndo,
@@ -429,19 +439,6 @@ export function ThreePaneEditor({
         if (chunkIndex !== undefined) jumpToChunk(chunkIndex)
     }
 
-    const navigateRef = useRef(navigateConflict)
-    useEffect(() => {
-        navigateRef.current = navigateConflict
-    })
-    useEffect(() => {
-        const onMessage = (e: MessageEvent) => {
-            const msg = e.data as HostToEditor
-            if (msg.type === 'navigate') navigateRef.current(msg.direction)
-        }
-        globalThis.addEventListener('message', onMessage)
-        return () => globalThis.removeEventListener('message', onMessage)
-    }, [])
-
     // Typed text must reach the host before any action that builds on it.
     const afterFlush =
         <A extends unknown[]>(action: (...args: A) => void) =>
@@ -450,6 +447,7 @@ export function ThreePaneEditor({
             action(...args)
         }
     const handleDecision = afterFlush(onChunkDecision)
+    const handleTakeSide = afterFlush(onTakeSide)
     const handleUndo = afterFlush(onUndo)
     const handleRedo = afterFlush(onRedo)
 
@@ -457,6 +455,22 @@ export function ThreePaneEditor({
         const content = contentToSave()
         if (content !== null) onSave(content)
     }
+
+    const commandsRef = useRef({ navigateConflict, handleSave })
+    useEffect(() => {
+        commandsRef.current = { navigateConflict, handleSave }
+    })
+    useEffect(() => {
+        const onMessage = (e: MessageEvent) => {
+            const msg = e.data as HostToEditor
+            const commands = commandsRef.current
+            if (msg.type === 'navigate') {
+                commands.navigateConflict(msg.direction)
+            } else if (msg.type === 'save') commands.handleSave()
+        }
+        globalThis.addEventListener('message', onMessage)
+        return () => globalThis.removeEventListener('message', onMessage)
+    }, [])
 
     // Capture phase, so that this runs before Monaco's own undo: Monaco only
     // knows about text, while decisions are undone by the host.
@@ -501,6 +515,7 @@ export function ThreePaneEditor({
                 onUndo={handleUndo}
                 onRedo={handleRedo}
                 onSave={handleSave}
+                onNextFile={onNextFile}
             />
 
             <div
@@ -515,18 +530,18 @@ export function ThreePaneEditor({
                 <div
                     style={{
                         width: `calc(${PANE_WIDTH} + ${LINENO_WIDTH + BTN_COL_WIDTH}px)`,
-                        padding: '3px 8px',
+                        ...paneTitleStyle,
                         color: 'var(--mp-ours)',
                         background: 'rgba(188,63,60,0.08)',
                     }}
                 >
-                    Ours
+                    {oursName ? `Ours · ${oursName}` : 'Ours'}
                 </div>
                 <div style={{ width: CONN_WIDTH }} />
                 <div
                     style={{
                         width: `calc(${PANE_WIDTH} + ${LINENO_WIDTH * 2 + WAND_WIDTH}px)`,
-                        padding: '3px 8px',
+                        ...paneTitleStyle,
                         color: 'var(--mp-result)',
                         background: 'rgba(78,201,176,0.04)',
                         textAlign: 'center',
@@ -538,13 +553,13 @@ export function ThreePaneEditor({
                 <div
                     style={{
                         width: `calc(${PANE_WIDTH} + ${LINENO_WIDTH + BTN_COL_WIDTH}px)`,
-                        padding: '3px 8px',
+                        ...paneTitleStyle,
                         color: 'var(--mp-theirs)',
                         background: 'rgba(60,100,188,0.08)',
                         textAlign: 'right',
                     }}
                 >
-                    Theirs
+                    {theirsName ? `Theirs · ${theirsName}` : 'Theirs'}
                 </div>
             </div>
 
@@ -594,6 +609,7 @@ export function ThreePaneEditor({
                         width={BTN_COL_WIDTH}
                         height={paneHeight}
                         onDecision={handleDecision}
+                        onTakeSide={handleTakeSide}
                     />
                 </div>
 
@@ -687,6 +703,7 @@ export function ThreePaneEditor({
                         width={BTN_COL_WIDTH}
                         height={paneHeight}
                         onDecision={handleDecision}
+                        onTakeSide={handleTakeSide}
                     />
                 </div>
 
@@ -718,6 +735,15 @@ export function ThreePaneEditor({
         </div>
     )
 }
+
+const paneTitleStyle = {
+    padding: '3px 8px',
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+} as const
 
 function paneStyle(width: string) {
     return {

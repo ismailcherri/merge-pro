@@ -63,6 +63,16 @@
             {
                 "command": "mergePro.nextConflict",
                 "title": "MergePro: Next Conflict"
+            },
+            {
+                "command": "mergePro.save",
+                "title": "MergePro: Save Result",
+                "enablement": "mergePro.editorActive"
+            },
+            {
+                "command": "mergePro.nextFile",
+                "title": "MergePro: Next Conflicted File",
+                "enablement": "mergePro.editorActive"
             }
         ],
         "keybindings": [
@@ -74,6 +84,12 @@
             {
                 "command": "mergePro.nextConflict",
                 "key": "alt+down",
+                "when": "mergePro.editorActive"
+            },
+            {
+                "command": "mergePro.save",
+                "key": "ctrl+s",
+                "mac": "cmd+s",
                 "when": "mergePro.editorActive"
             }
         ],

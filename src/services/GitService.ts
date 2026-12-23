@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import * as vscode from 'vscode'
 import type { ConflictFile, ConflictTexts, IndexEntry } from '../types'
 import { decodeBlob, UnsupportedFileError } from '../utils/textFile'
+import { isRebasing, readSideNames } from './mergeState'
 
 const execFileAsync = promisify(execFile)
 
@@ -127,6 +127,9 @@ export class GitService implements vscode.Disposable {
             MAX_LIST_BYTES
         )
         const rebasing = isRebasing(repoRoot)
+        const sideNames = await readSideNames(repoRoot, (args) =>
+            this.run(repoRoot, args)
+        )
         const files = new Map<string, ConflictFile>()
         for (const record of out.toString('utf8').split('\0')) {
             const parsed = /^(\d+) ([0-9a-f]+) ([123])\t([^]+)$/.exec(record)
@@ -139,6 +142,7 @@ export class GitService implements vscode.Disposable {
                     uri,
                     fileName: vscode.workspace.asRelativePath(uri),
                     repoRoot,
+                    sideNames,
                 }
                 files.set(path, file)
             }
@@ -260,26 +264,6 @@ function sideForStage(
 ): 'base' | 'ours' | 'theirs' {
     if (stage === '1') return 'base'
     return (stage === '2') === rebasing ? 'theirs' : 'ours'
-}
-
-function isRebasing(repoRoot: string): boolean {
-    const gitDir = resolveGitDir(repoRoot)
-    return (
-        existsSync(join(gitDir, 'rebase-merge')) ||
-        existsSync(join(gitDir, 'rebase-apply'))
-    )
-}
-
-/** In worktrees and submodules `.git` is a file pointing at the real dir. */
-function resolveGitDir(repoRoot: string): string {
-    const dotGit = join(repoRoot, '.git')
-    try {
-        if (statSync(dotGit).isDirectory()) return dotGit
-        const target = /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'))
-        return target ? resolve(repoRoot, target[1].trimEnd()) : dotGit
-    } catch {
-        return dotGit
-    }
 }
 
 function isInside(root: string, path: string): boolean {

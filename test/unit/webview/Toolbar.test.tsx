@@ -17,6 +17,7 @@ function makeProps(overrides: Partial<Parameters<typeof Toolbar>[0]> = {}) {
         onUndo: vi.fn(),
         onRedo: vi.fn(),
         onSave: vi.fn(),
+        onNextFile: vi.fn(),
         ...overrides,
     }
 }
@@ -35,7 +36,8 @@ describe('Toolbar', () => {
 
     it.each([
         ['Prev', 'onPrev'],
-        ['Next', 'onNext'],
+        ['Next ▼', 'onNext'],
+        ['Next File', 'onNextFile'],
         ['Auto-Resolve', 'onAutoResolve'],
         ['Magic', 'onMagicResolve'],
         ['Save', 'onSave'],

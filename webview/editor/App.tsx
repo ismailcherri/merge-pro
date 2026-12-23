@@ -18,6 +18,8 @@ interface EditorState {
     chunks: ConflictChunk[]
     fileName: string
     uri: string
+    oursName?: string
+    theirsName?: string
     /** Bumped on every init so new file versions start from a clean editor. */
     revision: number
     canUndo: boolean
@@ -84,6 +86,8 @@ export function App() {
                     chunks: msg.chunks,
                     fileName: msg.fileName,
                     uri: msg.uri,
+                    oursName: msg.oursName,
+                    theirsName: msg.theirsName,
                     canUndo: msg.canUndo,
                     canRedo: msg.canRedo,
                 }))
@@ -131,6 +135,10 @@ export function App() {
     const handleResultEdited = () =>
         vscode.postMessage({ type: 'resultEdited' })
 
+    const handleTakeSide = (chunkIndex: number, side: 'ours' | 'theirs') =>
+        vscode.postMessage({ type: 'takeSide', chunkIndex, side })
+    const handleNextFile = () => vscode.postMessage({ type: 'nextFile' })
+
     const handleSave = (content: string) => {
         vscode.postMessage({ type: 'saveFile', uri: editorState.uri, content })
     }
@@ -155,6 +163,10 @@ export function App() {
             canUndo={editorState.canUndo}
             canRedo={editorState.canRedo}
             onChunkDecision={handleChunkDecision}
+            oursName={editorState.oursName}
+            theirsName={editorState.theirsName}
+            onTakeSide={handleTakeSide}
+            onNextFile={handleNextFile}
             onManualEdit={handleManualEdit}
             onResultEdited={handleResultEdited}
             onAutoResolve={handleAutoResolve}

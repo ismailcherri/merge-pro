@@ -2,6 +2,7 @@
 // Protocol and webview-safe types live in src/protocol.ts.
 import type { Uri } from 'vscode'
 import type { ConflictChunk } from './protocol'
+import type { SideNames } from './services/mergeState'
 
 export type { ConflictChunk } from './protocol'
 
@@ -15,6 +16,7 @@ export interface ConflictFile {
     uri: Uri
     fileName: string
     repoRoot: string
+    sideNames: SideNames
     base?: IndexEntry
     ours?: IndexEntry
     theirs?: IndexEntry

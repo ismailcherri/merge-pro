@@ -169,7 +169,11 @@ function makeFile(overrides: Partial<FileConflictState> = {}) {
     return {
         uri: makeUri('/repo/a.ts'),
         fileName: 'a.ts',
-        source: { repoRoot: '/repo', ours: { mode: '100644', oid: '1' } },
+        source: {
+            repoRoot: '/repo',
+            sideNames: { ours: 'main', theirs: 'feature' },
+            ours: { mode: '100644', oid: '1' },
+        },
         texts: {
             ours: 'ours\n',
             base: 'base\n',
@@ -194,6 +198,8 @@ function makeSession(file: FileConflictState | undefined = makeFile()) {
         },
         fireUpdate: () => listeners.forEach((l) => l()),
         getFile: vi.fn(() => session.file),
+        nextFile: vi.fn<() => FileConflictState | undefined>(() => undefined),
+        takeSide: vi.fn(),
         refreshAll: vi.fn().mockResolvedValue(undefined),
         setChunkDecision: vi.fn(),
         setChunkManual: vi.fn(),
@@ -520,6 +526,41 @@ describe('MergeEditorProvider — keeping the webview in sync', () => {
         session.file = makeFile()
         session.fireUpdate()
         expect(types(panel)).toEqual(['init', 'chunkUpdate', 'init'])
+    })
+
+    it('names both sides and forwards the save command', async () => {
+        const { provider, panel } = await open()
+        await panel.receiveMessage({ type: 'ready' })
+        expect(panel.webview.postMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({ oursName: 'main', theirsName: 'feature' })
+        )
+        provider.save()
+        expect(panel.webview.postMessage).toHaveBeenLastCalledWith({
+            type: 'save',
+        })
+    })
+
+    it('offers the next file after saving and opens it', async () => {
+        const next = makeFile({ uri: makeUri('/repo/b.ts'), fileName: 'b.ts' })
+        const { session, save } = await open()
+        session.nextFile.mockReturnValue(next)
+        showInformationMessage.mockResolvedValue('Next File')
+        await save()
+        await vi.waitFor(() => expect(createdPanels).toHaveLength(2))
+        expect(showInformationMessage).toHaveBeenCalledWith(
+            expect.stringMatching(/Resolved/),
+            'Next File'
+        )
+    })
+
+    it('says so when there is no next file, without marking edits', async () => {
+        const { panel } = await open()
+        await panel.receiveMessage({ type: 'nextFile' })
+        expect(showInformationMessage).toHaveBeenCalledWith(
+            expect.stringMatching(/No other conflicted files/)
+        )
+        panel.fireDispose()
+        expect(showWarningMessage).not.toHaveBeenCalled()
     })
 
     it('navigate reaches the active editor only', async () => {

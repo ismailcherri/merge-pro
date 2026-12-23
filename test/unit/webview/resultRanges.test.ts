@@ -54,7 +54,7 @@ describe('withConflictMarkers', () => {
         baseEndLine: 1,
     })
     const block = (o: string, t: string) =>
-        `<<<<<<< Ours\n${o}\n=======\n${t}\n>>>>>>> Theirs`
+        `<<<<<<< main\n${o}\n=======\n${t}\n>>>>>>> feature/x`
 
     it('writes both sides of every listed chunk and keeps the rest', () => {
         const chunks = [chunk('o1', 't1'), chunk('o2', 't2'), chunk('o3', 't3')]
@@ -64,7 +64,10 @@ describe('withConflictMarkers', () => {
             { start: 3, end: 3 },
         ]
         expect(
-            withConflictMarkers('b\nmid\nb\ntail\n', chunks, ranges, [0, 1])
+            withConflictMarkers('b\nmid\nb\ntail\n', chunks, ranges, [0, 1], {
+                ours: 'main',
+                theirs: 'feature/x',
+            })
         ).toBe(`${block('o1', 't1')}\n${block('o2', 't2')}\nmid\nb\ntail\n`)
     })
 })
