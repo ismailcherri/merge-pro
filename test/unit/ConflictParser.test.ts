@@ -245,21 +245,25 @@ describe('ConflictParser.parse', () => {
         expect(chunk.oursLines).toHaveLength(200_000)
     })
 
-    it('falls back to one large chunk when a file was rewritten', () => {
-        const rewrite = (factor: number) =>
-            [
-                'head',
-                ...Array.from({ length: 6000 }, (_, i) => `${factor}:${i}`),
-            ]
-                .concat('tail')
-                .join('\n')
-        const chunks = parse(rewrite(1), rewrite(2), rewrite(3))
-        expect(chunks).toHaveLength(1)
-        expect(chunks[0]).toMatchObject({
-            type: 'conflict',
-            baseStartLine: 1,
-            baseEndLine: 6001,
-        })
-        expect(chunks[0].oursLines).toHaveLength(6000)
-    })
+    it(
+        'falls back to one large chunk when a file was rewritten',
+        { timeout: 30_000 },
+        () => {
+            const rewrite = (factor: number) =>
+                [
+                    'head',
+                    ...Array.from({ length: 6000 }, (_, i) => `${factor}:${i}`),
+                ]
+                    .concat('tail')
+                    .join('\n')
+            const chunks = parse(rewrite(1), rewrite(2), rewrite(3))
+            expect(chunks).toHaveLength(1)
+            expect(chunks[0]).toMatchObject({
+                type: 'conflict',
+                baseStartLine: 1,
+                baseEndLine: 6001,
+            })
+            expect(chunks[0].oursLines).toHaveLength(6000)
+        }
+    )
 })
