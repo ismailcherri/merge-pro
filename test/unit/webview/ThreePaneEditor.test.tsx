@@ -120,6 +120,25 @@ describe('ThreePaneEditor host messages', () => {
         expect(onMagicResolve).toHaveBeenCalledTimes(1)
     })
 
+    it('offers Auto-Resolve only while a one-sided change is open', () => {
+        const oneSided: ConflictChunk = {
+            ...conflictAt(1),
+            type: 'non-conflicting',
+            theirsLines: ['base1'],
+            winner: 'ours',
+        }
+        const auto = () =>
+            screen.getByRole<HTMLButtonElement>('button', {
+                name: /auto-resolve/i,
+            })
+        const { unmount } = renderEditor([oneSided])
+        expect(auto().disabled).toBe(false)
+        unmount()
+
+        renderEditor([{ ...oneSided, oursDecision: 'accept' }])
+        expect(auto().disabled).toBe(true)
+    })
+
     it('ignores messages from other origins', () => {
         renderEditor()
         send({ type: 'navigate', direction: 1 })
