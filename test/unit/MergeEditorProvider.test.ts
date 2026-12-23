@@ -369,6 +369,25 @@ describe('MergeEditorProvider — unsaved-changes warning on close', () => {
     })
 })
 
+describe('MergeEditorProvider — taking a side', () => {
+    it('passes the choice on to the session', async () => {
+        const session = makeSession()
+        const provider = new MergeEditorProvider(
+            makeUri('/ext'),
+            makeGit() as never,
+            session as never
+        )
+        const uri = makeUri('/repo/a.ts')
+        provider.openEditor(uri)
+        await createdPanels[0].receiveMessage({
+            type: 'takeSide',
+            chunkIndex: 1,
+            side: 'theirs',
+        })
+        expect(session.takeSide).toHaveBeenCalledWith(uri, 1, 'theirs')
+    })
+})
+
 describe('MergeEditorProvider — saving', () => {
     it('writes, stages and closes once every conflict is resolved', async () => {
         const { git, panel, save } = await open()

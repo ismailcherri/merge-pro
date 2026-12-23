@@ -462,6 +462,8 @@ export function ThreePaneEditor({
     })
     useEffect(() => {
         const onMessage = (e: MessageEvent) => {
+            // The host's messages arrive relayed by our own webview frame.
+            if (e.origin !== globalThis.origin) return
             const msg = e.data as HostToEditor
             const commands = commandsRef.current
             if (msg.type === 'navigate') {

@@ -55,6 +55,7 @@ import { App, ErrorBoundary } from '../../../webview/editor/App'
 
 function sendInit(fileName = 'foo.ts'): void {
     const event = new MessageEvent('message', {
+        origin: window.origin,
         data: {
             type: 'init',
             oursText: 'a',
@@ -147,6 +148,7 @@ describe('editor App', () => {
         await act(async () => {
             window.dispatchEvent(
                 new MessageEvent('message', {
+                    origin: window.origin,
                     data: {
                         type: 'chunkUpdate',
                         chunks: [],
