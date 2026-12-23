@@ -24,7 +24,7 @@ type DecisionSnapshot = Array<
 
 const MAX_HISTORY = 50
 const MAX_PARALLEL_LOADS = 6
-const REGULAR_FILE_MODE = /^100/
+const REGULAR_FILE_PREFIX = '100'
 const NO_TEXTS: ConflictTexts = {
     ours: '',
     base: '',
@@ -380,7 +380,7 @@ function findProblem(source: ConflictFile): ConflictProblem | undefined {
     const present = [source.base, source.ours, source.theirs].filter(
         (e) => e !== undefined
     )
-    if (present.some((e) => !REGULAR_FILE_MODE.test(e.mode))) {
+    if (present.some((e) => !e.mode.startsWith(REGULAR_FILE_PREFIX))) {
         return {
             kind: 'unsupported',
             message: 'it is a symbolic link or submodule',

@@ -11,6 +11,8 @@ export function App() {
 
     useEffect(() => {
         const handler = (e: MessageEvent) => {
+            // The host's messages arrive relayed by our own webview frame.
+            if (e.origin !== globalThis.origin) return
             const msg = e.data as { type?: string; state?: WebviewSessionState }
             if (
                 msg.type === 'stateUpdate' &&
