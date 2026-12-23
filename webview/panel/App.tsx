@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { WebviewSessionState } from '../../src/protocol'
 import { BatchActionsBar } from './BatchActionsBar'
 import { FileList } from './FileList'
+import { isFileResolved } from './fileStatus'
 import { SessionHeader } from './SessionHeader'
 import vscode from './vscode'
 
@@ -10,6 +11,8 @@ export function App() {
 
     useEffect(() => {
         const handler = (e: MessageEvent) => {
+            // The host's messages arrive relayed by our own webview frame.
+            if (e.origin !== globalThis.origin) return
             const msg = e.data as { type?: string; state?: WebviewSessionState }
             if (
                 msg.type === 'stateUpdate' &&
@@ -20,12 +23,11 @@ export function App() {
             }
         }
         window.addEventListener('message', handler)
+        vscode.postMessage({ type: 'ready' })
         return () => window.removeEventListener('message', handler)
     }, [])
 
-    const resolved = state.files.filter(
-        (f) => f.resolvedChunks >= f.totalChunks && f.totalChunks > 0
-    ).length
+    const resolved = state.files.filter(isFileResolved).length
     const total = state.files.length
 
     const handleResolve = (uri: string) =>

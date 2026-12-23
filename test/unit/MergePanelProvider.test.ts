@@ -14,6 +14,7 @@ interface MockWebview {
 
 interface MockView {
     webview: MockWebview
+    onDidDispose: (cb: () => void) => { dispose: () => void }
 }
 
 function makeWebview(): MockWebview {
@@ -33,7 +34,10 @@ function makeWebview(): MockWebview {
 }
 
 function makeView(): MockView {
-    return { webview: makeWebview() }
+    return {
+        webview: makeWebview(),
+        onDidDispose: () => ({ dispose: vi.fn() }),
+    }
 }
 
 const mocks = vi.hoisted(() => ({
@@ -92,7 +96,7 @@ describe('MergePanelProvider', () => {
         expect(MergePanelProvider.viewId).toBe('mergePro.panel')
     })
 
-    it('on resolve, sets webview options + HTML and immediately posts session state', () => {
+    it('on resolve, sets the HTML and posts session state each time the webview is ready', () => {
         const session = makeSession()
         const provider = new MergePanelProvider(
             { fsPath: '/ext' } as never as vscode.Uri,
@@ -102,6 +106,7 @@ describe('MergePanelProvider', () => {
         provider.resolveWebviewView(view as never)
 
         expect(view.webview.html).toContain('<!DOCTYPE html>')
+        view.webview.receiveMessage({ type: 'ready' })
         expect(view.webview.postMessage).toHaveBeenCalledTimes(1)
         const [msg] = view.webview.postMessage.mock.calls[0]
         expect(msg).toMatchObject({
@@ -174,6 +179,26 @@ describe('MergePanelProvider', () => {
             type: 'stateUpdate',
             state: { activeEditorUri: 'file:///repo/a.ts' },
         })
+    })
+
+    it('keeps the active editor across session updates', () => {
+        const session = makeSession()
+        const provider = new MergePanelProvider(
+            { fsPath: '/ext' } as never as vscode.Uri,
+            session as never
+        )
+        const view = makeView()
+        provider.resolveWebviewView(view as never)
+        provider.setActiveEditorUri('file:///repo/a.ts')
+        session.fireUpdate({ files: [] })
+
+        expect(view.webview.postMessage).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                state: expect.objectContaining({
+                    activeEditorUri: 'file:///repo/a.ts',
+                }),
+            })
+        )
     })
 
     it('setActiveEditorUri is a no-op when no view is resolved', () => {

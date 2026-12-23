@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import type { WebviewFileState } from '../../src/protocol'
 import { FileItem } from './FileItem'
+import { isFileResolved } from './fileStatus'
 
 interface Props {
     files: WebviewFileState[]
@@ -9,10 +10,8 @@ interface Props {
 }
 
 export function FileList({ files, onResolve, activeUri }: Readonly<Props>) {
-    const conflicts = files.filter((f) => f.resolvedChunks < f.totalChunks)
-    const resolved = files.filter(
-        (f) => f.resolvedChunks >= f.totalChunks && f.totalChunks > 0
-    )
+    const conflicts = files.filter((f) => !isFileResolved(f))
+    const resolved = files.filter(isFileResolved)
 
     const label: CSSProperties = {
         padding: '6px 12px 2px',

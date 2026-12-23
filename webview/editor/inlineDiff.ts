@@ -16,9 +16,22 @@ export interface InlineDiffResult {
     right: DiffSpan[]
 }
 
+const MAX_CACHED_PAIRS = 5000
+const cache = new Map<string, InlineDiffResult>()
+
+/** Memoized: every decision re-renders all chunks, but few lines change. */
 export function computeInlineDiff(a: string, b: string): InlineDiffResult {
     if (a === b) return { left: [], right: [] }
+    const key = `${a}\n${b}`
+    const cached = cache.get(key)
+    if (cached) return cached
+    const result = diffPair(a, b)
+    if (cache.size >= MAX_CACHED_PAIRS) cache.clear()
+    cache.set(key, result)
+    return result
+}
 
+function diffPair(a: string, b: string): InlineDiffResult {
     if (a.length > LONG_LINE_THRESHOLD || b.length > LONG_LINE_THRESHOLD) {
         return {
             left:

@@ -218,4 +218,52 @@ describe('ConflictParser.parse', () => {
         const chunks = parse(ours, base, theirs)
         expect(chunks[0].baseStartLine).toBeLessThan(chunks[1].baseStartLine)
     })
+
+    it('treats touching changes from different sides as a conflict', () => {
+        const chunks = parse('a\nX\nc\nd\n', 'a\nb\nc\nd\n', 'a\nb\nY\nd\n')
+        expect(chunks).toHaveLength(1)
+        expect(chunks[0]).toMatchObject({
+            type: 'conflict',
+            oursLines: ['X', 'c'],
+            theirsLines: ['b', 'Y'],
+        })
+    })
+
+    it('ignores a missing final newline when comparing lines', () => {
+        const chunks = parse('a\nb\nc\n', 'a\nb', 'a\nb')
+        expect(chunks).toHaveLength(1)
+        expect(chunks[0]).toMatchObject({
+            type: 'non-conflicting',
+            baseLines: [],
+            oursLines: ['c'],
+        })
+    })
+
+    it('handles chunks larger than the argument limit', () => {
+        const big = 'x\n'.repeat(200_000)
+        const [chunk] = parse(big, '', big)
+        expect(chunk.oursLines).toHaveLength(200_000)
+    })
+
+    it(
+        'falls back to one large chunk when a file was rewritten',
+        { timeout: 30_000 },
+        () => {
+            const rewrite = (factor: number) =>
+                [
+                    'head',
+                    ...Array.from({ length: 6000 }, (_, i) => `${factor}:${i}`),
+                ]
+                    .concat('tail')
+                    .join('\n')
+            const chunks = parse(rewrite(1), rewrite(2), rewrite(3))
+            expect(chunks).toHaveLength(1)
+            expect(chunks[0]).toMatchObject({
+                type: 'conflict',
+                baseStartLine: 1,
+                baseEndLine: 6001,
+            })
+            expect(chunks[0].oursLines).toHaveLength(6000)
+        }
+    )
 })

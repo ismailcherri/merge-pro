@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => {
     const showErrorMessage = vi.fn()
     const showInformationMessage = vi.fn()
     const writeFile = vi.fn().mockResolvedValue(undefined)
+    const executeCommand = vi.fn()
 
     function makePanel(): MockPanel {
         const disposeListeners: Array<() => void> = []
@@ -80,6 +81,9 @@ const mocks = vi.hoisted(() => {
         showErrorMessage,
         showInformationMessage,
         writeFile,
+        executeCommand,
+        assertSafeToWrite: vi.fn().mockResolvedValue(undefined),
+        workingTreeUsesCrlf: vi.fn().mockResolvedValue(false),
         createWebviewPanel,
     }
 })
@@ -109,11 +113,18 @@ vi.mock('vscode', () => ({
     Uri: {
         joinPath: (base: unknown) => base,
     },
+    commands: { executeCommand: mocks.executeCommand },
     ViewColumn: { One: 1 },
 }))
 
 vi.mock('fs', () => ({
     readdirSync: () => [] as string[],
+}))
+
+vi.mock('../../src/utils/textFile', async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    assertSafeToWrite: mocks.assertSafeToWrite,
+    workingTreeUsesCrlf: mocks.workingTreeUsesCrlf,
 }))
 
 const {
@@ -122,10 +133,13 @@ const {
     showErrorMessage,
     showInformationMessage,
     writeFile,
+    executeCommand,
 } = mocks
 
 import * as vscode from 'vscode'
+import type { ConflictChunk } from '../../src/protocol'
 import { MergeEditorProvider } from '../../src/providers/MergeEditorProvider'
+import type { FileConflictState } from '../../src/types'
 
 function makeUri(path: string) {
     return {
@@ -136,14 +150,51 @@ function makeUri(path: string) {
 
 function makeGit() {
     return {
-        isRebasing: vi.fn(() => false),
-        getFileContents: vi.fn().mockResolvedValue(''),
         stageFile: vi.fn().mockResolvedValue(undefined),
+        removeFile: vi.fn().mockResolvedValue(undefined),
     }
 }
 
-function makeSession() {
+const conflict: ConflictChunk = {
+    type: 'conflict',
+    oursLines: ['ours'],
+    baseLines: ['base'],
+    theirsLines: ['theirs'],
+    baseStartLine: 0,
+    baseEndLine: 1,
+}
+const resolved: ConflictChunk = { ...conflict, manualLines: ['done'] }
+
+function makeFile(overrides: Partial<FileConflictState> = {}) {
     return {
+        uri: makeUri('/repo/a.ts'),
+        fileName: 'a.ts',
+        source: { repoRoot: '/repo', ours: { mode: '100644', oid: '1' } },
+        texts: {
+            ours: 'ours\n',
+            base: 'base\n',
+            theirs: 'theirs\n',
+            hasBom: false,
+            usesCrlf: false,
+        },
+        totalChunks: 1,
+        resolvedChunks: 1,
+        chunks: [resolved],
+        ...overrides,
+    } as FileConflictState
+}
+
+function makeSession(file: FileConflictState | undefined = makeFile()) {
+    const listeners: Array<() => void> = []
+    const session = {
+        file,
+        onDidSessionUpdate: (cb: () => void) => {
+            listeners.push(cb)
+            return { dispose: () => {} }
+        },
+        fireUpdate: () => listeners.forEach((l) => l()),
+        getFile: vi.fn(() => session.file),
+        refreshAll: vi.fn().mockResolvedValue(undefined),
         setChunkDecision: vi.fn(),
         setChunkManual: vi.fn(),
         autoResolveNonConflicting: vi.fn(),
@@ -151,11 +202,29 @@ function makeSession() {
         magicResolveChunk: vi.fn(),
         undo: vi.fn(),
         redo: vi.fn(),
-        getChunks: vi.fn(() => []),
         canUndo: vi.fn(() => false),
         canRedo: vi.fn(() => false),
     }
+    return session
 }
+
+/** Opens /repo/a.ts and returns everything a test needs to drive it. */
+async function open(file?: FileConflictState) {
+    const git = makeGit()
+    const session = makeSession(file)
+    const provider = new MergeEditorProvider(
+        makeUri('/ext'),
+        git as never,
+        session as never
+    )
+    await provider.openEditor(makeUri('/repo/a.ts'))
+    const panel = createdPanels[0]
+    const save = (content = 'result\n') =>
+        panel.receiveMessage({ type: 'saveFile', content })
+    return { git, session, provider, panel, save }
+}
+
+const written = () => Buffer.from(writeFile.mock.calls[0][1]).toString('utf8')
 
 beforeEach(() => {
     createdPanels.length = 0
@@ -163,6 +232,7 @@ beforeEach(() => {
     showErrorMessage.mockReset()
     showInformationMessage.mockReset()
     writeFile.mockReset().mockResolvedValue(undefined)
+    executeCommand.mockReset()
 })
 
 describe('MergeEditorProvider — active-editor tracking', () => {
@@ -293,112 +363,193 @@ describe('MergeEditorProvider — unsaved-changes warning on close', () => {
     })
 })
 
-describe('MergeEditorProvider — saveFile staging + conflict warning', () => {
-    it('stages the file via git.stageFile after a clean save', async () => {
-        const git = makeGit()
-        const provider = new MergeEditorProvider(
-            makeUri('/ext'),
-            git as never,
-            makeSession() as never
-        )
-        const uri = makeUri('/repo/a.ts')
-        provider.openEditor(uri)
-        const panel = createdPanels[0]
+describe('MergeEditorProvider — saving', () => {
+    it('writes, stages and closes once every conflict is resolved', async () => {
+        const { git, panel, save } = await open()
+        await save()
 
-        await panel.receiveMessage({
-            type: 'saveFile',
-            content: 'no markers here\n',
-        })
-
-        expect(writeFile).toHaveBeenCalledTimes(1)
+        expect(written()).toBe('result\n')
         expect(git.stageFile).toHaveBeenCalledTimes(1)
-        expect(git.stageFile).toHaveBeenCalledWith(uri)
         expect(showInformationMessage).toHaveBeenCalled()
+        expect(panel.dispose).toHaveBeenCalled()
     })
 
-    it('shows a modal warning when content still contains conflict markers and aborts on cancel', async () => {
-        showWarningMessage.mockResolvedValue(undefined) // user cancels
-        const git = makeGit()
-        const provider = new MergeEditorProvider(
-            makeUri('/ext'),
-            git as never,
-            makeSession() as never
+    it('asks before saving unresolved conflicts, and cancelling writes nothing', async () => {
+        const { git, save } = await open(
+            makeFile({ chunks: [conflict, conflict, resolved] })
         )
-        const uri = makeUri('/repo/a.ts')
-        provider.openEditor(uri)
-        const panel = createdPanels[0]
+        await save()
 
-        const dirty = [
-            'top',
-            '<<<<<<< HEAD',
-            'ours',
-            '=======',
-            'theirs',
-            '>>>>>>> branch',
-            '<<<<<<< HEAD',
-            'ours2',
-            '=======',
-            'theirs2',
-            '>>>>>>> branch',
-        ].join('\n')
-        await panel.receiveMessage({ type: 'saveFile', content: dirty })
-
-        expect(showWarningMessage).toHaveBeenCalledTimes(1)
         const [message, options] = showWarningMessage.mock.calls[0]
         expect(String(message)).toMatch(/2 unresolved conflicts/)
         expect(options).toMatchObject({ modal: true })
-
-        // Aborted: no write, no stage.
         expect(writeFile).not.toHaveBeenCalled()
         expect(git.stageFile).not.toHaveBeenCalled()
     })
 
-    it('writes but does not stage when the user picks "Save Anyway" with markers present', async () => {
+    it('writes but does not stage on "Save Anyway"', async () => {
         showWarningMessage.mockResolvedValue('Save Anyway')
-        const git = makeGit()
-        const provider = new MergeEditorProvider(
-            makeUri('/ext'),
-            git as never,
-            makeSession() as never
-        )
-        const uri = makeUri('/repo/a.ts')
-        provider.openEditor(uri)
-        const panel = createdPanels[0]
-
-        const dirty = [
-            '<<<<<<< HEAD',
-            'ours',
-            '=======',
-            'theirs',
-            '>>>>>>> branch',
-        ].join('\n')
-        await panel.receiveMessage({ type: 'saveFile', content: dirty })
+        const { git, save } = await open(makeFile({ chunks: [conflict] }))
+        await save()
 
         expect(writeFile).toHaveBeenCalledTimes(1)
         expect(git.stageFile).not.toHaveBeenCalled()
     })
 
-    it('surfaces a warning when staging fails but keeps the save', async () => {
-        const git = makeGit()
-        git.stageFile.mockRejectedValueOnce(new Error('locked'))
-        const provider = new MergeEditorProvider(
-            makeUri('/ext'),
-            git as never,
-            makeSession() as never
-        )
-        const uri = makeUri('/repo/a.ts')
-        provider.openEditor(uri)
-        const panel = createdPanels[0]
+    it('stages text that merely looks like conflict markers', async () => {
+        const { git, save } = await open()
+        await save('<<<<<<< documented example\n')
+        expect(showWarningMessage).not.toHaveBeenCalled()
+        expect(git.stageFile).toHaveBeenCalledTimes(1)
+    })
 
-        await panel.receiveMessage({
-            type: 'saveFile',
-            content: 'clean\n',
+    it('asks before overwriting a file that is no longer in conflict', async () => {
+        const { git, session, save } = await open()
+        session.file = undefined
+        await save()
+        expect(writeFile).not.toHaveBeenCalled()
+
+        showWarningMessage.mockResolvedValue('Overwrite')
+        await save()
+        expect(writeFile).toHaveBeenCalledTimes(1)
+        expect(git.stageFile).not.toHaveBeenCalled()
+    })
+
+    it('restores CRLF line endings and the BOM', async () => {
+        mocks.workingTreeUsesCrlf.mockResolvedValueOnce(true)
+        const file = makeFile()
+        const { save } = await open({
+            ...file,
+            texts: { ...file.texts, hasBom: true },
         })
+        await save('a\nb\n')
+        expect(written()).toBe('\uFEFFa\r\nb\r\n')
+    })
+
+    it('does not write when the target is unsafe', async () => {
+        mocks.assertSafeToWrite.mockRejectedValueOnce(new Error('unsafe'))
+        const { git, save } = await open()
+        await save()
+        expect(writeFile).not.toHaveBeenCalled()
+        expect(git.stageFile).not.toHaveBeenCalled()
+        expect(showErrorMessage).toHaveBeenCalledWith(
+            expect.stringMatching(/unsafe/)
+        )
+    })
+
+    it('surfaces a warning and stays open when staging fails', async () => {
+        const { git, panel, save } = await open()
+        git.stageFile.mockRejectedValueOnce(new Error('locked'))
+        await save()
 
         expect(writeFile).toHaveBeenCalledTimes(1)
-        expect(git.stageFile).toHaveBeenCalledTimes(1)
-        expect(showWarningMessage).toHaveBeenCalled()
-        const [message] = showWarningMessage.mock.calls[0]
-        expect(String(message)).toMatch(/failed to stage/i)
+        expect(showWarningMessage).toHaveBeenCalledWith(
+            expect.stringMatching(/failed to stage/i)
+        )
+        expect(panel.dispose).not.toHaveBeenCalled()
+    })
+})
+
+describe('MergeEditorProvider — opening', () => {
+    it('does not open a file that has no conflicts', async () => {
+        const session = makeSession()
+        session.file = undefined
+        const provider = new MergeEditorProvider(
+            makeUri('/ext'),
+            makeGit() as never,
+            session as never
+        )
+        await provider.openEditor(makeUri('/repo/clean.ts'))
+
+        expect(session.refreshAll).toHaveBeenCalled()
+        expect(createdPanels).toHaveLength(0)
+        expect(showInformationMessage).toHaveBeenCalledWith(
+            expect.stringMatching(/no merge conflicts/)
+        )
+    })
+
+    it('explains why a file is unsupported and offers to open it', async () => {
+        showWarningMessage.mockResolvedValue('Open File')
+        await open(
+            makeFile({
+                problem: { kind: 'unsupported', message: 'it is binary' },
+            })
+        )
+        expect(createdPanels).toHaveLength(0)
+        expect(showWarningMessage.mock.calls[0][0]).toMatch(/it is binary/)
+        expect(executeCommand).toHaveBeenCalledWith(
+            'vscode.open',
+            expect.anything()
+        )
+    })
+
+    it.each([
+        ['Keep File', 1, 0],
+        ['Delete File', 0, 1],
+        [undefined, 0, 0],
+    ])(
+        'modify/delete conflict, choosing %s',
+        async (choice, staged, removed) => {
+            showWarningMessage.mockResolvedValue(choice)
+            const { git } = await open(
+                makeFile({ problem: { kind: 'deleted', message: 'Why.' } })
+            )
+            expect(createdPanels).toHaveLength(0)
+            expect(git.stageFile).toHaveBeenCalledTimes(staged)
+            expect(git.removeFile).toHaveBeenCalledTimes(removed)
+        }
+    )
+})
+
+describe('MergeEditorProvider — keeping the webview in sync', () => {
+    const types = (panel: MockPanel) =>
+        panel.webview.postMessage.mock.calls.map(
+            ([m]) => (m as { type: string }).type
+        )
+
+    it('posts changes made outside the editor, such as sidebar actions', async () => {
+        const { session, panel } = await open()
+        await panel.receiveMessage({ type: 'ready' })
+        session.fireUpdate()
+        expect(types(panel)).toEqual(['init'])
+
+        session.file = { ...session.file!, chunks: [conflict] }
+        session.fireUpdate()
+        expect(types(panel)).toEqual(['init', 'chunkUpdate'])
+
+        session.file = makeFile()
+        session.fireUpdate()
+        expect(types(panel)).toEqual(['init', 'chunkUpdate', 'init'])
+    })
+
+    it('navigate reaches the active editor only', async () => {
+        const { provider, panel } = await open()
+        provider.navigate(1)
+        expect(panel.webview.postMessage).toHaveBeenCalledWith({
+            type: 'navigate',
+            direction: 1,
+        })
+        panel.fireDispose()
+        panel.webview.postMessage.mockClear()
+        provider.navigate(1)
+        expect(panel.webview.postMessage).not.toHaveBeenCalled()
+    })
+
+    it('turns the keybinding context on and off', async () => {
+        const { panel } = await open()
+        panel.fireDispose()
+        const values = executeCommand.mock.calls
+            .filter(([c]) => c === 'setContext')
+            .map(([, , v]) => v)
+        expect(values).toEqual([true, false])
+    })
+
+    it('warns about typed text when closed unsaved', async () => {
+        const { panel } = await open()
+        await panel.receiveMessage({ type: 'resultEdited' })
+        panel.fireDispose()
+        expect(showWarningMessage.mock.calls[0][0]).toMatch(
+            /text you typed outside the conflicts is lost/
+        )
     })
 })

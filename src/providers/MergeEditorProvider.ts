@@ -1,13 +1,38 @@
 import { randomBytes } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import * as vscode from 'vscode'
-import type { EditorToHost, HostToEditor } from '../protocol'
+import {
+    isUnresolvedConflict,
+    type EditorToHost,
+    type HostToEditor,
+} from '../protocol'
 import type { GitService } from '../services/GitService'
 import type { MergeSessionManager } from '../services/MergeSessionManager'
+import type {
+    ConflictProblem,
+    ConflictTexts,
+    FileConflictState,
+} from '../types'
+import {
+    assertSafeToWrite,
+    encodeText,
+    workingTreeUsesCrlf,
+} from '../utils/textFile'
+
+interface OpenEditor {
+    panel: vscode.WebviewPanel
+    /** Last state seen; kept for saving after the file leaves the session. */
+    file: FileConflictState
+    ready: boolean
+    dirty: boolean
+    typedInResult: boolean
+    /** Texts and chunk array last posted, to skip redundant updates. */
+    sentTexts?: ConflictTexts
+    sentChunks?: FileConflictState['chunks']
+}
 
 export class MergeEditorProvider implements vscode.Disposable {
-    private readonly panels = new Map<string, vscode.WebviewPanel>()
-    private readonly dirty = new Map<string, boolean>()
+    private readonly editors = new Map<string, OpenEditor>()
     private activeUri: string | undefined
     private readonly _onDidChangeActiveEditor = new vscode.EventEmitter<
         string | undefined
@@ -21,21 +46,94 @@ export class MergeEditorProvider implements vscode.Disposable {
         private readonly extensionUri: vscode.Uri,
         private readonly git: GitService,
         private readonly session: MergeSessionManager
-    ) {}
+    ) {
+        this.disposables.push(
+            session.onDidSessionUpdate(() => this.syncOpenEditors())
+        )
+    }
 
-    openEditor(uri: vscode.Uri): void {
-        const key = uri.toString()
-
-        // Reuse existing panel if open
-        const existing = this.panels.get(key)
+    async openEditor(uri: vscode.Uri): Promise<void> {
+        const existing = this.editors.get(uri.toString())
         if (existing) {
-            existing.reveal()
+            existing.panel.reveal()
             return
         }
 
+        let file = this.session.getFile(uri)
+        if (!file) {
+            await this.session.refreshAll()
+            file = this.session.getFile(uri)
+        }
+        if (!file) {
+            vscode.window.showInformationMessage(
+                `MergePro: ${vscode.workspace.asRelativePath(uri)} has no merge conflicts.`
+            )
+            return
+        }
+        if (file.problem) {
+            await this.handleProblem(file, file.problem)
+            return
+        }
+        this.createPanel(uri, file)
+    }
+
+    navigate(direction: 1 | -1): void {
+        if (!this.activeUri) return
+        const editor = this.editors.get(this.activeUri)
+        if (editor) this.post(editor, { type: 'navigate', direction })
+    }
+
+    private async handleProblem(
+        file: FileConflictState,
+        problem: ConflictProblem
+    ): Promise<void> {
+        if (problem.kind === 'deleted') {
+            await this.resolveDeletion(file, problem.message)
+            return
+        }
+        const choice = await vscode.window.showWarningMessage(
+            `MergePro can't merge ${file.fileName} because ${problem.message}. Resolve it with Git or another tool.`,
+            'Open File'
+        )
+        if (choice === 'Open File') {
+            await vscode.commands.executeCommand('vscode.open', file.uri)
+        }
+    }
+
+    private async resolveDeletion(
+        file: FileConflictState,
+        message: string
+    ): Promise<void> {
+        const hasContent = file.source.ours ?? file.source.theirs
+        const actions = hasContent
+            ? ['Keep File', 'Delete File']
+            : ['Delete File']
+        const choice = await vscode.window.showWarningMessage(
+            `Keep or delete ${file.fileName}?`,
+            {
+                modal: true,
+                detail: `${message} Your choice is staged right away.`,
+            },
+            ...actions
+        )
+        try {
+            if (choice === 'Keep File') await this.git.stageFile(file.uri)
+            else if (choice === 'Delete File') {
+                await this.git.removeFile(file.uri)
+            } else return
+            await this.session.refreshAll()
+        } catch (err) {
+            vscode.window.showErrorMessage(
+                `MergePro: Failed to resolve ${file.fileName} — ${String(err)}`
+            )
+        }
+    }
+
+    private createPanel(uri: vscode.Uri, file: FileConflictState): void {
+        const key = uri.toString()
         const panel = vscode.window.createWebviewPanel(
             'mergePro.editor',
-            `MergePro: ${vscode.workspace.asRelativePath(uri)}`,
+            `MergePro: ${file.fileName}`,
             vscode.ViewColumn.One,
             {
                 enableScripts: true,
@@ -45,8 +143,14 @@ export class MergeEditorProvider implements vscode.Disposable {
                 retainContextWhenHidden: true,
             }
         )
-
-        this.panels.set(key, panel)
+        const editor: OpenEditor = {
+            panel,
+            file,
+            ready: false,
+            dirty: false,
+            typedInResult: false,
+        }
+        this.editors.set(key, editor)
         this.setActive(key)
 
         const panelDisposables: vscode.Disposable[] = []
@@ -65,16 +169,11 @@ export class MergeEditorProvider implements vscode.Disposable {
 
         panel.onDidDispose(
             () => {
-                this.panels.delete(key)
+                this.editors.delete(key)
                 if (this.activeUri === key) {
                     this.setActive(undefined)
                 }
-                if (this.dirty.get(key)) {
-                    this.dirty.delete(key)
-                    void this.warnUnsaved(uri)
-                } else {
-                    this.dirty.delete(key)
-                }
+                if (editor.dirty) void this.warnUnsaved(uri, editor)
                 panelDisposables.forEach((d) => {
                     d.dispose()
                 })
@@ -83,40 +182,37 @@ export class MergeEditorProvider implements vscode.Disposable {
             panelDisposables
         )
 
-        panel.webview.html = this.getHtml(panel.webview)
-
         // Wait for webview to signal ready, then send init data
         panel.webview.onDidReceiveMessage(
-            (msg: EditorToHost) =>
-                this.handleEditorMessage(msg, panel, uri, key),
+            (msg: EditorToHost) => this.handleEditorMessage(msg, editor, uri),
             null,
             panelDisposables
         )
+
+        panel.webview.html = this.getHtml(panel.webview)
     }
 
     private async handleEditorMessage(
         msg: EditorToHost,
-        panel: vscode.WebviewPanel,
-        uri: vscode.Uri,
-        key: string
+        editor: OpenEditor,
+        uri: vscode.Uri
     ): Promise<void> {
         if (msg.type === 'ready') {
-            try {
-                await this.sendInit(panel, uri)
-            } catch (err) {
-                vscode.window.showErrorMessage(
-                    `MergePro: Failed to load merge data — ${String(err)}`
-                )
-            }
+            editor.ready = true
+            this.sendInit(editor, uri)
             return
         }
         if (msg.type === 'saveFile') {
-            await this.handleSaveFile(msg.content, uri, key)
+            await this.handleSaveFile(msg.content, editor, uri)
             return
         }
+        editor.dirty = true
+        if (msg.type === 'resultEdited') {
+            editor.typedInResult = true
+            return
+        }
+        // The session's update event posts the new chunks back.
         this.applySessionMutation(msg, uri)
-        this.dirty.set(key, true)
-        this.sendChunkUpdate(panel, uri)
     }
 
     private applySessionMutation(msg: EditorToHost, uri: vscode.Uri): void {
@@ -152,29 +248,62 @@ export class MergeEditorProvider implements vscode.Disposable {
 
     private async handleSaveFile(
         content: string,
-        uri: vscode.Uri,
-        key: string
+        editor: OpenEditor,
+        uri: vscode.Uri
     ): Promise<void> {
         try {
-            const markerMatches = content.match(/^<{7}[ \t]/gm) ?? []
-            const hasUnresolved = markerMatches.length > 0
+            const file = this.session.getFile(uri)
+            if (!file && !(await this.confirmSaveNoLongerConflicted(uri))) {
+                return
+            }
+            const unresolved =
+                file?.chunks.filter(isUnresolvedConflict).length ?? 0
             if (
-                hasUnresolved &&
-                !(await this.confirmSaveUnresolved(uri, markerMatches.length))
+                unresolved > 0 &&
+                !(await this.confirmSaveUnresolved(uri, unresolved))
             ) {
                 return
             }
-            const bytes = Buffer.from(content, 'utf8')
-            await vscode.workspace.fs.writeFile(uri, bytes)
-            this.dirty.set(key, false)
-            if (!hasUnresolved) {
-                await this.stageResolvedFile(uri)
+            await this.writeResult(uri, content, file ?? editor.file)
+            editor.dirty = false
+            editor.typedInResult = false
+            if (file && unresolved === 0 && (await this.stageResolved(uri))) {
+                editor.panel.dispose()
             }
         } catch (err) {
             vscode.window.showErrorMessage(
                 `MergePro: Failed to save — ${String(err)}`
             )
         }
+    }
+
+    private async writeResult(
+        uri: vscode.Uri,
+        content: string,
+        file: FileConflictState
+    ): Promise<void> {
+        await assertSafeToWrite(uri.fsPath, file.source.repoRoot)
+        const usesCrlf =
+            (await workingTreeUsesCrlf(uri.fsPath)) ?? file.texts.usesCrlf
+        await vscode.workspace.fs.writeFile(
+            uri,
+            encodeText(content, { hasBom: file.texts.hasBom, usesCrlf })
+        )
+    }
+
+    private async confirmSaveNoLongerConflicted(
+        uri: vscode.Uri
+    ): Promise<boolean> {
+        const fileName = vscode.workspace.asRelativePath(uri)
+        const choice = await vscode.window.showWarningMessage(
+            `${fileName} is no longer in conflict.`,
+            {
+                modal: true,
+                detail: 'It was resolved, or the merge ended, outside this editor. Saving replaces the current file with this result and does not stage it.',
+            },
+            'Overwrite'
+        )
+        return choice === 'Overwrite'
     }
 
     private async confirmSaveUnresolved(
@@ -193,73 +322,92 @@ export class MergeEditorProvider implements vscode.Disposable {
         return choice === 'Save Anyway'
     }
 
-    private async stageResolvedFile(uri: vscode.Uri): Promise<void> {
+    private async stageResolved(uri: vscode.Uri): Promise<boolean> {
         // Stage the file so VS Code's Source Control panel moves it out of
         // "Merge Changes" — equivalent to `git add <path>`. Only called once
-        // the file is marker-free; staging a half-resolved file would be wrong.
+        // every conflict is resolved; staging a half-resolved file would be
+        // wrong.
+        const fileName = vscode.workspace.asRelativePath(uri)
         try {
             await this.git.stageFile(uri)
         } catch (stageErr) {
             vscode.window.showWarningMessage(
-                `MergePro: Saved, but failed to stage — ${String(stageErr)}`
+                `MergePro: Saved ${fileName}, but failed to stage — ${String(stageErr)}`
             )
+            return false
         }
-        vscode.window.showInformationMessage(
-            `MergePro: Resolved ${vscode.workspace.asRelativePath(uri)}`
-        )
+        vscode.window.showInformationMessage(`MergePro: Resolved ${fileName}`)
+        return true
     }
 
     private setActive(uri: string | undefined): void {
         if (this.activeUri === uri) return
         this.activeUri = uri
+        void vscode.commands.executeCommand(
+            'setContext',
+            'mergePro.editorActive',
+            uri !== undefined
+        )
         this._onDidChangeActiveEditor.fire(uri)
     }
 
-    private async warnUnsaved(uri: vscode.Uri): Promise<void> {
+    private async warnUnsaved(
+        uri: vscode.Uri,
+        editor: OpenEditor
+    ): Promise<void> {
+        if (!this.session.getFile(uri)) return
         const fileName = vscode.workspace.asRelativePath(uri)
+        const kept = editor.typedInResult
+            ? 'Your conflict decisions are kept in this session, but text you typed outside the conflicts is lost.'
+            : 'Your decisions are kept in this session.'
         const choice = await vscode.window.showWarningMessage(
-            `MergePro: You closed the merge editor for ${fileName} with unsaved changes. Your decisions are kept in this session.`,
+            `MergePro: You closed the merge editor for ${fileName} with unsaved changes. ${kept}`,
             'Reopen'
         )
-        if (choice === 'Reopen') this.openEditor(uri)
+        if (choice === 'Reopen') await this.openEditor(uri)
     }
 
-    private async sendInit(
-        panel: vscode.WebviewPanel,
-        uri: vscode.Uri
-    ): Promise<void> {
-        const rebasing = this.git.isRebasing(uri)
-        const oursStage = rebasing ? 3 : 2
-        const theirsStage = rebasing ? 2 : 3
-        const [oursText, baseText, theirsText] = await Promise.all([
-            this.git.getFileContents(uri, oursStage),
-            this.git.getFileContents(uri, 1),
-            this.git.getFileContents(uri, theirsStage),
-        ])
-        const chunks = this.session.getChunks(uri)
-        const msg: HostToEditor = {
+    private syncOpenEditors(): void {
+        for (const editor of this.editors.values()) {
+            const { uri } = editor.file
+            const file = this.session.getFile(uri)
+            // Once resolved elsewhere, keep showing the last known state;
+            // saving then asks for confirmation.
+            if (!file || !editor.ready) continue
+            if (file.texts !== editor.sentTexts) {
+                this.sendInit(editor, uri)
+            } else if (file.chunks !== editor.sentChunks) {
+                editor.sentChunks = file.chunks
+                this.post(editor, {
+                    type: 'chunkUpdate',
+                    chunks: file.chunks,
+                    canUndo: this.session.canUndo(uri),
+                    canRedo: this.session.canRedo(uri),
+                })
+            }
+        }
+    }
+
+    private sendInit(editor: OpenEditor, uri: vscode.Uri): void {
+        const file = this.session.getFile(uri) ?? editor.file
+        editor.file = file
+        editor.sentTexts = file.texts
+        editor.sentChunks = file.chunks
+        this.post(editor, {
             type: 'init',
-            oursText,
-            baseText,
-            theirsText,
-            chunks,
-            fileName: vscode.workspace.asRelativePath(uri),
+            oursText: file.texts.ours,
+            baseText: file.texts.base,
+            theirsText: file.texts.theirs,
+            chunks: file.chunks,
+            fileName: file.fileName,
             uri: uri.toString(),
             canUndo: this.session.canUndo(uri),
             canRedo: this.session.canRedo(uri),
-        }
-        panel.webview.postMessage(msg)
+        })
     }
 
-    private sendChunkUpdate(panel: vscode.WebviewPanel, uri: vscode.Uri): void {
-        const chunks = this.session.getChunks(uri)
-        const msg: HostToEditor = {
-            type: 'chunkUpdate',
-            chunks,
-            canUndo: this.session.canUndo(uri),
-            canRedo: this.session.canRedo(uri),
-        }
-        panel.webview.postMessage(msg)
+    private post(editor: OpenEditor, msg: HostToEditor): void {
+        void editor.panel.webview.postMessage(msg)
     }
 
     private getHtml(webview: vscode.Webview): string {
@@ -312,8 +460,8 @@ export class MergeEditorProvider implements vscode.Disposable {
     }
 
     dispose(): void {
-        this.panels.forEach((p) => {
-            p.dispose()
+        this.editors.forEach((e) => {
+            e.panel.dispose()
         })
         this.disposables.forEach((d) => {
             d.dispose()

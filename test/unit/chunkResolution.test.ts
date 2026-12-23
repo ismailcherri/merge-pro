@@ -5,7 +5,10 @@ import {
     singleChangedSide,
     type ConflictChunk,
 } from '../../src/protocol'
-import { resolveFile } from '../../src/utils/ConflictResolver'
+import { buildDisplayDocuments } from '../../webview/editor/buildDisplayDocuments'
+
+const resolveFile = (base: string, chunks: ConflictChunk[]) =>
+    buildDisplayDocuments(base, base, base, chunks).result
 
 const join = (...lines: string[]) => lines.join('\n')
 
@@ -216,5 +219,30 @@ describe('one-sided non-conflicting chunks', () => {
             theirsDecision: 'accept',
         }
         expect(resolveFile(base, [chunk])).toBe(join('a', 'OURS', 'c'))
+    })
+})
+
+describe('chunks where both sides made the same change', () => {
+    const same = makeChunk({
+        type: 'non-conflicting',
+        oursLines: ['X'],
+        theirsLines: ['X'],
+        winner: 'ours',
+    })
+
+    it('is settled by either side and never duplicates the change', () => {
+        expect(isChunkResolved({ ...same, theirsDecision: 'accept' })).toBe(
+            true
+        )
+        expect(resolvedChunkLines({ ...same, oursDecision: 'accept' })).toEqual(
+            ['X']
+        )
+        expect(
+            resolvedChunkLines({
+                ...same,
+                oursDecision: 'accept',
+                theirsDecision: 'accept',
+            })
+        ).toEqual(['X'])
     })
 })

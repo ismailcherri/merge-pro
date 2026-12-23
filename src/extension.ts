@@ -24,7 +24,7 @@ export function activate(context: vscode.ExtensionContext): void {
             (msg: PanelToHost) => {
                 if (msg.type === 'openEditor') {
                     const uri = vscode.Uri.parse(msg.uri)
-                    editor.openEditor(uri)
+                    void editor.openEditor(uri)
                 } else if (msg.type === 'batchAccept') {
                     const uri = vscode.Uri.parse(msg.uri)
                     session.batchAccept(uri, msg.side)
@@ -37,14 +37,19 @@ export function activate(context: vscode.ExtensionContext): void {
 
         vscode.commands.registerCommand('mergePro.openEditor', () => {
             const active = vscode.window.activeTextEditor?.document.uri
-            if (active) editor.openEditor(active)
+            if (active) void editor.openEditor(active)
+            else {
+                vscode.window.showInformationMessage(
+                    'MergePro: Open a conflicted file first, or pick one in the Source Control panel.'
+                )
+            }
         }),
 
         vscode.commands.registerCommand('mergePro.prevConflict', () =>
-            vscode.commands.executeCommand('mergePro._navigate', -1)
+            editor.navigate(-1)
         ),
         vscode.commands.registerCommand('mergePro.nextConflict', () =>
-            vscode.commands.executeCommand('mergePro._navigate', 1)
+            editor.navigate(1)
         ),
 
         git,

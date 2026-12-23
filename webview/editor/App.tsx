@@ -18,6 +18,8 @@ interface EditorState {
     chunks: ConflictChunk[]
     fileName: string
     uri: string
+    /** Bumped on every init so new file versions start from a clean editor. */
+    revision: number
     canUndo: boolean
     canRedo: boolean
 }
@@ -53,7 +55,10 @@ export class ErrorBoundary extends Component<
                 <div style={{ padding: 20 }}>
                     <p>MergePro editor failed to load.</p>
                     <button
-                        onClick={() => vscode.postMessage({ type: 'ready' })}
+                        onClick={() => {
+                            this.setState({ error: false })
+                            vscode.postMessage({ type: 'ready' })
+                        }}
                     >
                         Retry
                     </button>
@@ -69,9 +74,12 @@ export function App() {
 
     useEffect(() => {
         const handler = (e: MessageEvent) => {
+            // The host's messages arrive relayed by our own webview frame.
+            if (e.origin !== globalThis.origin) return
             const msg = e.data as HostToEditor
             if (msg.type === 'init') {
-                setEditorState({
+                setEditorState((prev) => ({
+                    revision: (prev?.revision ?? 0) + 1,
                     oursText: msg.oursText,
                     baseText: msg.baseText,
                     theirsText: msg.theirsText,
@@ -80,7 +88,7 @@ export function App() {
                     uri: msg.uri,
                     canUndo: msg.canUndo,
                     canRedo: msg.canRedo,
-                })
+                }))
             } else if (msg.type === 'chunkUpdate') {
                 setEditorState((prev) =>
                     prev
@@ -120,6 +128,11 @@ export function App() {
         })
     }
 
+    const handleManualEdit = (chunkIndex: number, lines: string[]) =>
+        vscode.postMessage({ type: 'chunkResolvedManual', chunkIndex, lines })
+    const handleResultEdited = () =>
+        vscode.postMessage({ type: 'resultEdited' })
+
     const handleSave = (content: string) => {
         vscode.postMessage({ type: 'saveFile', uri: editorState.uri, content })
     }
@@ -134,6 +147,7 @@ export function App() {
 
     return (
         <ThreePaneEditor
+            key={editorState.revision}
             oursText={editorState.oursText}
             baseText={editorState.baseText}
             theirsText={editorState.theirsText}
@@ -143,6 +157,8 @@ export function App() {
             canUndo={editorState.canUndo}
             canRedo={editorState.canRedo}
             onChunkDecision={handleChunkDecision}
+            onManualEdit={handleManualEdit}
+            onResultEdited={handleResultEdited}
             onAutoResolve={handleAutoResolve}
             onMagicResolve={handleMagicResolve}
             onMagicResolveChunk={handleMagicResolveChunk}

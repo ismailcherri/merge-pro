@@ -2,10 +2,11 @@ import * as monaco from 'monaco-editor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     isChunkResolved,
+    isUnresolvedConflict,
     type ConflictChunk,
+    type HostToEditor,
     type SideDecision,
 } from '../../src/protocol'
-import { resolveFile } from '../../src/utils/ConflictResolver'
 import {
     buildDisplayDocuments,
     ChunkLineMap,
@@ -22,6 +23,7 @@ import { mapLine, Pane } from './lineMapping'
 import { LineNumberStrip } from './LineNumberStrip'
 import { MagicWandColumn } from './MagicWandColumn'
 import { Toolbar } from './Toolbar'
+import { useResultDocument } from './useResultDocument'
 
 interface Props {
     oursText: string
@@ -37,6 +39,8 @@ interface Props {
         side: 'ours' | 'theirs',
         decision: SideDecision
     ) => void
+    onManualEdit: (chunkIndex: number, lines: string[]) => void
+    onResultEdited: () => void
     onAutoResolve: () => void
     onMagicResolve: () => void
     onMagicResolveChunk: (chunkIndex: number) => void
@@ -188,6 +192,8 @@ export function ThreePaneEditor({
     canUndo,
     canRedo,
     onChunkDecision,
+    onManualEdit,
+    onResultEdited,
     onAutoResolve,
     onMagicResolve,
     onMagicResolveChunk,
@@ -200,22 +206,26 @@ export function ThreePaneEditor({
     const rightRef = useRef<EditorPaneHandle>(null)
     const containerRef = useRef<HTMLDivElement>(null)
 
-    const [currentConflictIdx, setCurrentConflictIdx] = useState(0)
+    /** Index into `chunks` of the conflict last navigated to, or -1. */
+    const [currentChunk, setCurrentChunk] = useState(-1)
     const [editorsMounted, setEditorsMounted] = useState(0)
     const [paneHeight, setPaneHeight] = useState(300)
     const syncingRef = useRef(false)
 
-    const conflictChunks = useMemo(
-        () =>
-            chunks.filter((c) => c.type === 'conflict' && !isChunkResolved(c)),
+    const conflicts = useMemo(
+        () => chunks.flatMap((c, i) => (isUnresolvedConflict(c) ? [i] : [])),
         [chunks]
     )
-    const totalConflicts = conflictChunks.length
+    const totalConflicts = conflicts.length
+    const nextFromCurrent = conflicts.findIndex((i) => i >= currentChunk)
+    const conflictPosition =
+        nextFromCurrent === -1 ? totalConflicts - 1 : nextFromCurrent
 
-    const { ours, result, theirs, chunkMaps } = useMemo(
+    const documents = useMemo(
         () => buildDisplayDocuments(oursText, baseText, theirsText, chunks),
         [oursText, baseText, theirsText, chunks]
     )
+    const { ours, theirs } = documents
 
     const editorsReady =
         editorsMounted >= 3 &&
@@ -226,6 +236,22 @@ export function ThreePaneEditor({
     const leftEditor = editorsReady ? leftRef.current!.getEditor()! : null
     const centerEditor = editorsReady ? centerRef.current!.getEditor()! : null
     const rightEditor = editorsReady ? rightRef.current!.getEditor()! : null
+
+    const {
+        initialText,
+        liveText,
+        chunkMaps,
+        flush,
+        contentToSave,
+        typedTextCan,
+    } = useResultDocument({
+        editor: centerEditor,
+        chunks,
+        documents,
+        onManualEdit,
+        onEdited: onResultEdited,
+        onUndo,
+    })
 
     const chunkBaseRanges = useMemo<ChunkBaseRange[]>(
         () =>
@@ -240,13 +266,13 @@ export function ThreePaneEditor({
         () =>
             computePaneInlineDecorations({
                 ours,
-                result,
+                result: liveText,
                 theirs,
                 baseText,
                 chunkMaps,
                 chunkBaseRanges,
             }),
-        [ours, result, theirs, baseText, chunkMaps, chunkBaseRanges]
+        [ours, liveText, theirs, baseText, chunkMaps, chunkBaseRanges]
     )
 
     const oursDecorations = useMemo(
@@ -360,11 +386,8 @@ export function ThreePaneEditor({
         setEditorsMounted((n) => n + 1)
     }, [])
 
-    const jumpToConflict = (idx: number) => {
-        const chunk = conflictChunks[idx]
-        if (!chunk) return
-        const fullIdx = chunks.indexOf(chunk)
-        const map = chunkMaps[fullIdx]
+    const jumpToChunk = (chunkIndex: number) => {
+        const map = chunkMaps[chunkIndex]
         if (!map) return
 
         const oursLine = Math.max(1, map.ours.start)
@@ -389,46 +412,71 @@ export function ThreePaneEditor({
     }
 
     const navigateConflict = (direction: 1 | -1) => {
-        if (totalConflicts === 0) return
-        const next = Math.max(
-            0,
-            Math.min(totalConflicts - 1, currentConflictIdx + direction)
-        )
-        setCurrentConflictIdx(next)
-        jumpToConflict(next)
+        const target =
+            direction === 1
+                ? conflicts.find((i) => i > currentChunk)
+                : conflicts.findLast((i) => i < currentChunk)
+        const chunkIndex = target ?? conflicts[conflictPosition]
+        if (chunkIndex === undefined) return
+        setCurrentChunk(chunkIndex)
+        jumpToChunk(chunkIndex)
     }
 
     const jumpToCurrentConflict = () => {
-        if (totalConflicts === 0) return
-        jumpToConflict(currentConflictIdx)
+        const chunkIndex = conflicts[conflictPosition]
+        if (chunkIndex !== undefined) jumpToChunk(chunkIndex)
     }
 
-    const handleDecision = (
-        chunkIndex: number,
-        side: 'ours' | 'theirs',
-        decision: SideDecision
-    ) => {
-        onChunkDecision(chunkIndex, side, decision)
+    const navigateRef = useRef(navigateConflict)
+    useEffect(() => {
+        navigateRef.current = navigateConflict
+    })
+    useEffect(() => {
+        const onMessage = (e: MessageEvent) => {
+            // The host's messages arrive relayed by our own webview frame.
+            if (e.origin !== globalThis.origin) return
+            const msg = e.data as HostToEditor
+            if (msg.type === 'navigate') navigateRef.current(msg.direction)
+        }
+        globalThis.addEventListener('message', onMessage)
+        return () => globalThis.removeEventListener('message', onMessage)
+    }, [])
+
+    // Typed text must reach the host before any action that builds on it.
+    const afterFlush =
+        <A extends unknown[]>(action: (...args: A) => void) =>
+        (...args: A) => {
+            flush()
+            action(...args)
+        }
+    const handleDecision = afterFlush(onChunkDecision)
+    const handleUndo = afterFlush(onUndo)
+    const handleRedo = afterFlush(onRedo)
+
+    const handleSave = () => {
+        const content = contentToSave()
+        if (content !== null) onSave(content)
     }
 
-    // Global keyboard shortcuts for undo / redo. Use window listener so the
-    // shortcut works regardless of which editor pane has focus.
+    // Capture phase, so that this runs before Monaco's own undo: Monaco only
+    // knows about text, while decisions are undone by the host.
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            const mod = e.metaKey || e.ctrlKey
-            if (!mod) return
+            if (!(e.metaKey || e.ctrlKey) || e.altKey) return
             const key = e.key.toLowerCase()
-            if (key === 'z' && !e.shiftKey) {
-                e.preventDefault()
-                onUndo()
-            } else if ((key === 'z' && e.shiftKey) || key === 'y') {
-                e.preventDefault()
-                onRedo()
-            }
+            const isUndo = key === 'z' && !e.shiftKey
+            const isRedo = (key === 'z' && e.shiftKey) || key === 'y'
+            if (!isUndo && !isRedo) return
+            if (typedTextCan(isUndo ? 'undo' : 'redo')) return
+            e.preventDefault()
+            e.stopPropagation()
+            flush()
+            if (isUndo) onUndo()
+            else onRedo()
         }
-        globalThis.addEventListener('keydown', onKey)
-        return () => globalThis.removeEventListener('keydown', onKey)
-    }, [onUndo, onRedo])
+        globalThis.addEventListener('keydown', onKey, true)
+        return () => globalThis.removeEventListener('keydown', onKey, true)
+    }, [onUndo, onRedo, flush, typedTextCan])
 
     return (
         <div
@@ -441,23 +489,18 @@ export function ThreePaneEditor({
         >
             <Toolbar
                 fileName={fileName}
-                currentConflict={currentConflictIdx + 1}
+                currentConflict={conflictPosition + 1}
                 totalConflicts={totalConflicts}
                 canUndo={canUndo}
                 canRedo={canRedo}
                 onPrev={() => navigateConflict(-1)}
                 onNext={() => navigateConflict(1)}
                 onJumpToCurrent={jumpToCurrentConflict}
-                onAutoResolve={onAutoResolve}
-                onMagicResolve={onMagicResolve}
-                onUndo={onUndo}
-                onRedo={onRedo}
-                onSave={() => {
-                    const resultContent = centerRef.current
-                        ?.getEditor()
-                        ?.getValue()
-                    onSave(resultContent ?? resolveFile(baseText, chunks))
-                }}
+                onAutoResolve={afterFlush(onAutoResolve)}
+                onMagicResolve={afterFlush(onMagicResolve)}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                onSave={handleSave}
             />
 
             <div
@@ -588,7 +631,7 @@ export function ThreePaneEditor({
                         editor={centerEditor}
                         width={WAND_WIDTH}
                         height={paneHeight}
-                        onMagicChunk={onMagicResolveChunk}
+                        onMagicChunk={afterFlush(onMagicResolveChunk)}
                     />
                 </div>
 
@@ -596,7 +639,7 @@ export function ThreePaneEditor({
                 <div style={paneStyle(PANE_WIDTH)}>
                     <EditorPane
                         ref={centerRef}
-                        value={result}
+                        value={initialText}
                         language={language}
                         readOnly={false}
                         showScrollbar
