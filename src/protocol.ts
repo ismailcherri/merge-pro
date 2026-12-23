@@ -117,6 +117,9 @@ export type HostToEditor =
           chunks: ConflictChunk[]
           fileName: string
           uri: string
+          /** Branch or commit behind each side, when known. */
+          oursName?: string
+          theirsName?: string
           canUndo: boolean
           canRedo: boolean
       }
@@ -127,6 +130,7 @@ export type HostToEditor =
           canRedo: boolean
       }
     | { type: 'navigate'; direction: 1 | -1 }
+    | { type: 'save' }
 
 export type EditorToHost =
     | { type: 'ready' }
@@ -136,6 +140,9 @@ export type EditorToHost =
           side: 'ours' | 'theirs'
           decision: SideDecision
       }
+    /** Accept one side and discard the other in a single step. */
+    | { type: 'takeSide'; chunkIndex: number; side: 'ours' | 'theirs' }
+    | { type: 'nextFile' }
     /** The user typed in the Result pane, inside or outside a chunk. */
     | { type: 'resultEdited' }
     | { type: 'chunkResolvedManual'; chunkIndex: number; lines: string[] }

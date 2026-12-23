@@ -14,6 +14,7 @@ interface Props {
     onUndo: () => void
     onRedo: () => void
     onSave: () => void
+    onNextFile: () => void
 }
 
 const btn: CSSProperties = {
@@ -40,6 +41,7 @@ export function Toolbar({
     onUndo,
     onRedo,
     onSave,
+    onNextFile,
 }: Readonly<Props>) {
     const disabledBtn = (disabled: boolean): CSSProperties => ({
         ...btn,
@@ -142,8 +144,16 @@ export function Toolbar({
                     color: 'var(--vscode-button-foreground)',
                 }}
                 onClick={onSave}
+                title="Save and stage (⌘S / Ctrl+S)"
             >
                 ✓ Save
+            </button>
+            <button
+                style={btn}
+                onClick={onNextFile}
+                title="Open the next conflicted file"
+            >
+                Next File ▸
             </button>
         </div>
     )

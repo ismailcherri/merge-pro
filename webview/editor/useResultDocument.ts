@@ -14,6 +14,8 @@ interface Options {
     editor: monaco.editor.IStandaloneCodeEditor | null
     chunks: ConflictChunk[]
     documents: DisplayDocuments
+    oursName?: string
+    theirsName?: string
     onManualEdit: (chunkIndex: number, lines: string[]) => void
     onEdited: () => void
     onUndo: () => void
@@ -106,6 +108,8 @@ export function useResultDocument({
     editor,
     chunks,
     documents,
+    oursName = 'Ours',
+    theirsName = 'Theirs',
     onManualEdit,
     onEdited,
     onUndo,
@@ -268,8 +272,11 @@ export function useResultDocument({
         const text = model.getValue(monaco.editor.EndOfLinePreference.LF)
         return unresolved.length === 0
             ? text
-            : withConflictMarkers(text, chunks, t.ranges, unresolved)
-    }, [editor, chunks, flush])
+            : withConflictMarkers(text, chunks, t.ranges, unresolved, {
+                  ours: oursName,
+                  theirs: theirsName,
+              })
+    }, [editor, chunks, flush, oursName, theirsName])
 
     /** Whether Ctrl+Z / Ctrl+Y should act on typed text, not on decisions. */
     const typedTextCan = useCallback(

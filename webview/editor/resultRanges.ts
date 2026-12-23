@@ -63,7 +63,8 @@ export function withConflictMarkers(
     text: string,
     chunks: ConflictChunk[],
     ranges: LineRange[],
-    unresolved: number[]
+    unresolved: number[],
+    names: { ours: string; theirs: string }
 ): string {
     const lines = text.split('\n')
     const out: string[] = []
@@ -71,11 +72,11 @@ export function withConflictMarkers(
     for (const i of unresolved) {
         const { start, end } = ranges[i]
         appendLines(out, lines.slice(cursor, start - 1))
-        out.push('<<<<<<< Ours')
+        out.push(`<<<<<<< ${names.ours}`)
         appendLines(out, chunks[i].oursLines)
         out.push('=======')
         appendLines(out, chunks[i].theirsLines)
-        out.push('>>>>>>> Theirs')
+        out.push(`>>>>>>> ${names.theirs}`)
         cursor = end
     }
     appendLines(out, lines.slice(cursor))

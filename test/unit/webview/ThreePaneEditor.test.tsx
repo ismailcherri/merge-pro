@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConflictChunk, HostToEditor } from '../../../src/protocol'
 import { ThreePaneEditor } from '../../../webview/editor/ThreePaneEditor'
@@ -23,6 +23,8 @@ function send(data: HostToEditor, origin = window.origin) {
 function renderEditor() {
     const handlers = {
         onChunkDecision: vi.fn(),
+        onTakeSide: vi.fn(),
+        onNextFile: vi.fn(),
         onManualEdit: vi.fn(),
         onResultEdited: vi.fn(),
         onAutoResolve: vi.fn(),
@@ -81,6 +83,22 @@ describe('ThreePaneEditor host messages', () => {
         expect(position()).toContain('2 / 2')
         send({ type: 'navigate', direction: -1 })
         expect(position()).toContain('1 / 2')
+    })
+
+    it('saves on request, with markers for open conflicts', () => {
+        const { onSave } = renderEditor()
+        send({ type: 'save' })
+        expect(onSave).toHaveBeenCalledTimes(1)
+        expect(onSave.mock.calls[0][0]).toContain(
+            '<<<<<<< Ours\nours1\n=======\ntheirs1\n>>>>>>> Theirs\n'
+        )
+    })
+
+    it('forwards taking a whole side', () => {
+        const { onTakeSide } = renderEditor()
+        const [title] = screen.getAllByText(/^Use only this side/)
+        fireEvent.click(title.parentElement!)
+        expect(onTakeSide).toHaveBeenCalledWith(0, 'ours')
     })
 
     it('ignores messages from other origins', () => {

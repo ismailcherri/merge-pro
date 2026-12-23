@@ -78,9 +78,32 @@ export class MergeEditorProvider implements vscode.Disposable {
     }
 
     navigate(direction: 1 | -1): void {
-        if (!this.activeUri) return
-        const editor = this.editors.get(this.activeUri)
-        if (editor) this.post(editor, { type: 'navigate', direction })
+        this.postToActive({ type: 'navigate', direction })
+    }
+
+    /** The Result text lives in the webview, so ask it to send the content. */
+    save(): void {
+        this.postToActive({ type: 'save' })
+    }
+
+    async openNextFile(): Promise<void> {
+        const current = this.activeUri && this.editors.get(this.activeUri)
+        if (current) await this.openFileAfter(current.file.uri)
+    }
+
+    private async openFileAfter(uri: vscode.Uri): Promise<void> {
+        const next = this.session.nextFile(uri)
+        if (next) await this.openEditor(next.uri)
+        else {
+            vscode.window.showInformationMessage(
+                'MergePro: No other conflicted files.'
+            )
+        }
+    }
+
+    private postToActive(msg: HostToEditor): void {
+        const editor = this.activeUri && this.editors.get(this.activeUri)
+        if (editor) this.post(editor, msg)
     }
 
     private async handleProblem(
@@ -206,6 +229,10 @@ export class MergeEditorProvider implements vscode.Disposable {
             await this.handleSaveFile(msg.content, editor, uri)
             return
         }
+        if (msg.type === 'nextFile') {
+            await this.openFileAfter(uri)
+            return
+        }
         editor.dirty = true
         if (msg.type === 'resultEdited') {
             editor.typedInResult = true
@@ -224,6 +251,9 @@ export class MergeEditorProvider implements vscode.Disposable {
                     msg.side,
                     msg.decision
                 )
+                break
+            case 'takeSide':
+                this.session.takeSide(uri, msg.chunkIndex, msg.side)
                 break
             case 'chunkResolvedManual':
                 this.session.setChunkManual(uri, msg.chunkIndex, msg.lines)
@@ -336,8 +366,20 @@ export class MergeEditorProvider implements vscode.Disposable {
             )
             return false
         }
-        vscode.window.showInformationMessage(`MergePro: Resolved ${fileName}`)
+        void this.announceResolved(uri, fileName)
         return true
+    }
+
+    private async announceResolved(
+        uri: vscode.Uri,
+        fileName: string
+    ): Promise<void> {
+        const actions = this.session.nextFile(uri) ? ['Next File'] : []
+        const choice = await vscode.window.showInformationMessage(
+            `MergePro: Resolved ${fileName}`,
+            ...actions
+        )
+        if (choice === 'Next File') await this.openFileAfter(uri)
     }
 
     private setActive(uri: string | undefined): void {
@@ -401,6 +443,8 @@ export class MergeEditorProvider implements vscode.Disposable {
             chunks: file.chunks,
             fileName: file.fileName,
             uri: uri.toString(),
+            oursName: file.source.sideNames.ours,
+            theirsName: file.source.sideNames.theirs,
             canUndo: this.session.canUndo(uri),
             canRedo: this.session.canRedo(uri),
         })

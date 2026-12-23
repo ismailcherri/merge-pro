@@ -158,6 +158,20 @@ export class MergeSessionManager implements vscode.Disposable {
         this._onDidSessionUpdate.fire(this.getSessionState())
     }
 
+    takeSide(
+        uri: vscode.Uri,
+        chunkIndex: number,
+        side: 'ours' | 'theirs'
+    ): void {
+        const state = this.fileStates.get(uri.toString())
+        const chunk = state?.chunks[chunkIndex]
+        if (!state || !chunk) return
+        this.pushUndoSnapshot(uri, state)
+        state.chunks = state.chunks.with(chunkIndex, acceptOnly(chunk, side))
+        state.resolvedChunks = state.chunks.filter(isChunkResolved).length
+        this._onDidSessionUpdate.fire(this.getSessionState())
+    }
+
     setChunkManual(
         uri: vscode.Uri,
         chunkIndex: number,
@@ -349,12 +363,27 @@ export class MergeSessionManager implements vscode.Disposable {
         return (this.redoStacks.get(uri.toString())?.length ?? 0) > 0
     }
 
+    /** The conflicted file listed after `uri`, wrapping around. */
+    nextFile(uri: vscode.Uri): FileConflictState | undefined {
+        const { files } = this.getSessionState()
+        const current = vscode.workspace.asRelativePath(uri)
+        const others = files.filter((f) => f.uri.toString() !== uri.toString())
+        return (
+            others.find((f) => f.fileName.localeCompare(current) > 0) ??
+            others[0]
+        )
+    }
+
     getChunks(uri: vscode.Uri): ConflictChunk[] {
         return this.fileStates.get(uri.toString())?.chunks ?? []
     }
 
     getSessionState(): SessionState {
-        return { files: Array.from(this.fileStates.values()) }
+        return {
+            files: Array.from(this.fileStates.values()).sort((a, b) =>
+                a.fileName.localeCompare(b.fileName)
+            ),
+        }
     }
 
     dispose(): void {

@@ -120,6 +120,7 @@ describe('GitService.listConflicts', () => {
 
         const [file] = await service.listConflicts()
         expect(file.uri.fsPath).toBe(join(repo, 'a.ts'))
+        expect(file.sideNames).toEqual({ ours: 'feature', theirs: 'main' })
         expect(await service.readTexts(file)).toMatchObject({
             ours: 'FEATURE\n',
             base: 'base\n',
@@ -134,6 +135,17 @@ describe('GitService.listConflicts', () => {
 
         const [file] = await service.listConflicts()
         expect((await service.readTexts(file)).ours).toBe('FEATURE\n')
+        expect(file.sideNames).toEqual({ ours: 'feature', theirs: 'main' })
+    })
+
+    it('names the commit for a cherry-pick', async () => {
+        const repo = makeRepo(join(tmp, 'repo'))
+        const sha = git(repo, 'rev-parse', 'main').slice(0, 7)
+        git(repo, 'cherry-pick', 'main')
+        const service = await makeService(repo)
+
+        const [file] = await service.listConflicts()
+        expect(file.sideNames).toEqual({ ours: 'feature', theirs: sha })
     })
 
     it('detects a rebase inside a linked worktree', async () => {

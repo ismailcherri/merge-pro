@@ -111,6 +111,25 @@ describe('MergeSessionManager', () => {
         expect(mgr.getSessionState().files[0].resolvedChunks).toBe(1)
     })
 
+    it('nextFile follows the listed order and wraps around', async () => {
+        const git = makeGitService([
+            { fsPath: '/repo/c' },
+            { fsPath: '/repo/a' },
+            { fsPath: '/repo/b' },
+        ])
+        const mgr = new MergeSessionManager(git as never)
+        await mgr.refreshAll()
+        const next = (p: string) =>
+            mgr.nextFile({ fsPath: p, toString: () => p } as never)?.fileName
+        expect(['/repo/a', '/repo/b', '/repo/c'].map(next)).toEqual([
+            '/repo/b',
+            '/repo/c',
+            '/repo/a',
+        ])
+        // Already resolved and gone from the list.
+        expect(next('/repo/bb')).toBe('/repo/c')
+    })
+
     it('runs once more when a refresh arrives during a refresh', async () => {
         const git = makeGitService()
         const mgr = new MergeSessionManager(git as never)
@@ -268,6 +287,19 @@ describe('MergeSessionManager', () => {
             mgr.undo(uri)
             // Single undo step reverts the entire batch.
             expect(mgr.getSessionState().files[0].resolvedChunks).toBe(0)
+            expect(mgr.canUndo(uri)).toBe(false)
+        })
+
+        it('takeSide settles both sides in one undo step', async () => {
+            const { mgr } = await setupConflict()
+            mgr.takeSide(uri, 0, 'theirs')
+            expect(mgr.getChunks(uri)[0]).toMatchObject({
+                oursDecision: 'discard',
+                theirsDecision: 'accept',
+            })
+            expect(mgr.getSessionState().files[0].resolvedChunks).toBe(1)
+            mgr.undo(uri)
+            expect(mgr.getChunks(uri)[0].theirsDecision).toBeUndefined()
             expect(mgr.canUndo(uri)).toBe(false)
         })
 

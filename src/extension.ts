@@ -51,6 +51,10 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.commands.registerCommand('mergePro.nextConflict', () =>
             editor.navigate(1)
         ),
+        vscode.commands.registerCommand('mergePro.save', () => editor.save()),
+        vscode.commands.registerCommand('mergePro.nextFile', () =>
+            editor.openNextFile()
+        ),
 
         git,
         session,
