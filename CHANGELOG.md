@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/ismailcherri/merge-pro/compare/v0.4.0...v0.5.0) (2026-12-23)
+
+
+### Features
+
+* follow the VS Code theme and show choices right away ([#24](https://github.com/ismailcherri/merge-pro/issues/24)) ([c6b9370](https://github.com/ismailcherri/merge-pro/commit/c6b9370a3b049fd6149689229d46e8b3ab567f5d))
+* highlight more languages and halve the download ([#26](https://github.com/ismailcherri/merge-pro/issues/26)) ([110919c](https://github.com/ismailcherri/merge-pro/commit/110919c463025889610eb07bf874680e2fa84b51))
+* resolve with fewer clicks and name both sides ([#25](https://github.com/ismailcherri/merge-pro/issues/25)) ([f962828](https://github.com/ismailcherri/merge-pro/commit/f962828d36111b74d517b8ef03dfeb590833361f))
+
+
+### Bug Fixes
+
+* explain when Magic and Auto-Resolve have nothing to do ([#28](https://github.com/ismailcherri/merge-pro/issues/28)) ([0678010](https://github.com/ismailcherri/merge-pro/commit/0678010d4742e16c65078ca91c44fb21a22aa57f))
+* prevent lost changes when saving and harden file handling ([#23](https://github.com/ismailcherri/merge-pro/issues/23)) ([896e68c](https://github.com/ismailcherri/merge-pro/commit/896e68cd3a1a6bc3db09c420163fb82d61d96053))
+
 ## [0.4.0](https://github.com/ismailcherri/merge-pro/compare/v0.3.0...v0.4.0) (2026-08-29)
 
 
