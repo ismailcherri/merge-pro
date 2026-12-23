@@ -8,7 +8,7 @@ This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md). By particip
 
 ## Development environment
 
-- Node.js 20 or later.
+- Node.js 22.22.2 or later (22.x, 24.15+, or 26+).
 - VS Code 1.85 or later (any VS Code fork on the same API works for testing).
 - Git 2.30+.
 
