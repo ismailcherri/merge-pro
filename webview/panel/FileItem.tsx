@@ -157,7 +157,7 @@ export function FileItem({ file, onResolve, isActive }: Readonly<Props>) {
                         left: 12,
                         right: 12,
                         height: 2,
-                        background: 'rgba(255,255,255,0.08)',
+                        background: 'rgba(128,128,128,0.25)',
                     }}
                 >
                     <div

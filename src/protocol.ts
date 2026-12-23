@@ -62,9 +62,8 @@ export function isChunkResolved(chunk: ConflictChunk): boolean {
 }
 
 /**
- * Compute the lines that should appear in the result document for a chunk.
- * Returns base lines for fully-undecided chunks. For partial decisions, treats
- * the undecided side as if it were base (no contribution yet).
+ * The lines a chunk contributes to the result: base until a side is accepted,
+ * then every side accepted so far.
  */
 export function resolvedChunkLines(chunk: ConflictChunk): string[] {
     if (chunk.manualLines !== undefined) return chunk.manualLines
@@ -84,13 +83,11 @@ export function resolvedChunkLines(chunk: ConflictChunk): string[] {
             ? chunk.oursLines
             : chunk.baseLines
     }
-    if (o === 'accept' && t === 'accept') {
-        return [...chunk.oursLines, ...chunk.theirsLines]
-    }
-    if (o === 'accept' && t === 'discard') return chunk.oursLines
-    if (o === 'discard' && t === 'accept') return chunk.theirsLines
-    if (o === 'discard' && t === 'discard') return chunk.baseLines
-    return chunk.baseLines
+    if (o !== 'accept' && t !== 'accept') return chunk.baseLines
+    return [
+        ...(o === 'accept' ? chunk.oursLines : []),
+        ...(t === 'accept' ? chunk.theirsLines : []),
+    ]
 }
 
 export function isUnresolvedConflict(chunk: ConflictChunk): boolean {

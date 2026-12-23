@@ -101,7 +101,7 @@ export function LineNumberStrip({
                 fontFamily:
                     "var(--vscode-editor-font-family, 'SF Mono', Consolas, monospace)",
                 fontSize: 11,
-                color: 'rgba(180,180,180,0.55)',
+                color: 'var(--vscode-editorLineNumber-foreground)',
                 background: 'transparent',
             }}
             data-tick={tick}

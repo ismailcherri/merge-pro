@@ -53,7 +53,7 @@ export function Toolbar({
                 alignItems: 'center',
                 gap: 6,
                 padding: '5px 10px',
-                background: 'rgba(0,0,0,0.2)',
+                background: 'var(--vscode-editorGroupHeader-tabsBackground)',
                 borderBottom: '1px solid var(--vscode-panel-border)',
                 flexShrink: 0,
             }}
@@ -106,7 +106,7 @@ export function Toolbar({
                 style={{
                     width: 1,
                     height: 14,
-                    background: 'rgba(255,255,255,0.15)',
+                    background: 'var(--vscode-panel-border)',
                 }}
             />
             <button

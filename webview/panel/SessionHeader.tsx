@@ -39,8 +39,7 @@ export function SessionHeader({ total, resolved }: Readonly<Props>) {
             <div
                 style={{
                     height: 3,
-                    background:
-                        'var(--vscode-progressBar-background, rgba(255,255,255,0.1))',
+                    background: 'rgba(128,128,128,0.25)',
                     borderRadius: 2,
                 }}
             >
