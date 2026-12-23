@@ -3,13 +3,35 @@ import * as monaco from './monaco'
 // Monaco only ships JSON highlighting as part of its JSON language service.
 const jsonTokens: monaco.languages.IMonarchLanguage = {
     tokenizer: {
-        root: [
-            [/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'string.key'],
+        root: [[/\[/, '@brackets', '@array'], { include: '@value' }],
+        value: [
             [/"(?:[^"\\]|\\.)*"?/, 'string.value'],
             [/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/, 'number'],
             [/\b(?:true|false|null)\b/, 'keyword'],
-            [/[{}[\]]/, '@brackets'],
-            [/[,:]/, 'delimiter'],
+            [/\{/, '@brackets', '@object'],
+            [/[\]}]/, '@brackets'],
+            [/,/, 'delimiter'],
+            { include: '@comments' },
+        ],
+        object: [
+            [/"(?:[^"\\]|\\.)*"?/, 'string.key'],
+            [/:/, 'delimiter', '@property'],
+            [/\}/, '@brackets', '@pop'],
+            [/,/, 'delimiter'],
+            { include: '@comments' },
+        ],
+        property: [
+            [/,/, 'delimiter', '@pop'],
+            [/(?=\})/, '', '@pop'],
+            [/\[/, '@brackets', '@array'],
+            { include: '@value' },
+        ],
+        array: [
+            [/\]/, '@brackets', '@pop'],
+            [/\[/, '@brackets', '@array'],
+            { include: '@value' },
+        ],
+        comments: [
             [/\/\/.*$/, 'comment'],
             [/\/\*/, 'comment', '@comment'],
         ],

@@ -41,7 +41,6 @@ function renderEditor() {
             theirsText={'top\ntheirs1\nmid\ntheirs3\n'}
             chunks={[conflictAt(1), conflictAt(3)]}
             fileName="notes.txt"
-            language="plaintext"
             canUndo={false}
             canRedo={false}
             {...handlers}

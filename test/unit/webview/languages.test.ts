@@ -49,6 +49,25 @@ describe('JSON highlighting', () => {
         )
     })
 
+    it('knows keys from values in nested objects and arrays', () => {
+        const text = '{"a": ["b", {"c": "d"}, "e"], "f": {"g": "h"}, "i": 1}'
+        const [line] = monaco.editor.tokenize(text, 'json')
+        const strings = line
+            .filter((t) => t.type.startsWith('string'))
+            .map((t) => `${text[t.offset + 1]} ${t.type.split('.')[1]}`)
+        expect(strings).toEqual([
+            'a key',
+            'b value',
+            'c key',
+            'd value',
+            'e value',
+            'f key',
+            'g key',
+            'h value',
+            'i key',
+        ])
+    })
+
     it('carries block comments over lines', () => {
         const lines = tokensOf('/* one\n"two"\n*/ 3')
         expect(lines[1]).toEqual(['comment'])
