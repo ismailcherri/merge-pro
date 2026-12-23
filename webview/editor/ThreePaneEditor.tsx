@@ -6,6 +6,7 @@ import {
     type HostToEditor,
     type SideDecision,
 } from '../../src/protocol'
+import { magicMergeableChunks } from '../../src/utils/magicMerge'
 import {
     buildDisplayDocuments,
     ChunkLineMap,
@@ -227,6 +228,14 @@ export function ThreePaneEditor({
         [chunks]
     )
     const totalConflicts = conflicts.length
+    const mergeable = useMemo(() => magicMergeableChunks(chunks), [chunks])
+    const canAutoResolve = useMemo(
+        () =>
+            chunks.some(
+                (c) => c.type === 'non-conflicting' && !isChunkResolved(c)
+            ),
+        [chunks]
+    )
     const nextFromCurrent = conflicts.findIndex((i) => i >= currentChunk)
     const conflictPosition =
         nextFromCurrent === -1 ? totalConflicts - 1 : nextFromCurrent
@@ -509,6 +518,8 @@ export function ThreePaneEditor({
                 totalConflicts={totalConflicts}
                 canUndo={canUndo}
                 canRedo={canRedo}
+                canMagicResolve={mergeable.size > 0}
+                canAutoResolve={canAutoResolve}
                 onPrev={() => navigateConflict(-1)}
                 onNext={() => navigateConflict(1)}
                 onJumpToCurrent={jumpToCurrentConflict}
@@ -647,6 +658,7 @@ export function ThreePaneEditor({
                     <MagicWandColumn
                         chunks={chunks}
                         chunkMaps={chunkMaps}
+                        mergeable={mergeable}
                         editor={centerEditor}
                         width={WAND_WIDTH}
                         height={paneHeight}

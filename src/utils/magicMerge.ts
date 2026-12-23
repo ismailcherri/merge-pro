@@ -1,4 +1,5 @@
 import { diffArrays } from 'diff'
+import { isUnresolvedConflict, type ConflictChunk } from '../protocol'
 import { appendLines, linesEqual } from './lines'
 
 /** Past this many edits the sides have little in common; give up quickly. */
@@ -132,4 +133,17 @@ export function magicMerge(
     const merged = mergeHunks(all)
     if (merged === null) return null
     return applyHunksToBase(base, merged)
+}
+
+/** The combined lines for an open conflict, or `null` if a person must choose. */
+export function magicMergeChunk(chunk: ConflictChunk): string[] | null {
+    if (!isUnresolvedConflict(chunk)) return null
+    return magicMerge(chunk.baseLines, chunk.oursLines, chunk.theirsLines)
+}
+
+/** Indexes of the chunks that Magic can resolve. */
+export function magicMergeableChunks(chunks: ConflictChunk[]): Set<number> {
+    return new Set(
+        chunks.flatMap((c, i) => (magicMergeChunk(c) === null ? [] : [i]))
+    )
 }
